@@ -1,0 +1,748 @@
+package com.gamepad.hid.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.BluetoothSearching
+import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gamepad.hid.ConnectionMode
+import com.gamepad.hid.GamepadSettings
+import com.gamepad.hid.bluetooth.BluetoothDeviceInfo
+import com.gamepad.hid.bluetooth.BluetoothUiState
+import com.gamepad.hid.bluetooth.HidConnectionState
+import com.gamepad.hid.hid.ButtonMappingProfile
+import com.gamepad.hid.network.UdpUiState
+import com.gamepad.hid.ui.theme.OledColors
+import kotlin.math.roundToInt
+
+@Composable
+fun ConnectionDrawerOverlay(
+    visible: Boolean,
+    settings: GamepadSettings,
+    btState: BluetoothUiState,
+    udpState: UdpUiState,
+    onDismiss: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onRequestDiscoverable: () -> Unit,
+    onToggleScan: () -> Unit,
+    onConnectDevice: (String) -> Unit,
+    onDisconnectHost: () -> Unit,
+    onRefreshBonded: () -> Unit,
+    onConnectionModeChange: (ConnectionMode) -> Unit,
+    onMappingProfileChange: (ButtonMappingProfile) -> Unit,
+    onAnalogTriggersChange: (Boolean) -> Unit,
+    onHapticsChange: (Boolean) -> Unit,
+    onDeadzoneChange: (Float) -> Unit,
+    onUdpHostChange: (String) -> Unit,
+    onUdpPortChange: (String) -> Unit,
+    onToggleUdpStreaming: () -> Unit,
+    onShowLiveDebugChange: (Boolean) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(initialOffsetX = { it }),
+        exit = slideOutHorizontally(targetOffsetX = { it }),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(350.dp)
+                    .background(OledColors.Surface)
+                    .border(width = 1.dp, color = OledColors.OutlineSubtle)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                DrawerHeader(
+                    btState = btState,
+                    udpState = udpState,
+                    onDismiss = onDismiss,
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ModeSelectorSection(
+                        selected = settings.connectionMode,
+                        onSelect = onConnectionModeChange,
+                    )
+
+                    if (settings.connectionMode != ConnectionMode.UDP) {
+                        BluetoothSection(
+                            btState = btState,
+                            onRequestPermissions = onRequestPermissions,
+                            onEnableBluetooth = onEnableBluetooth,
+                            onRequestDiscoverable = onRequestDiscoverable,
+                            onToggleScan = onToggleScan,
+                            onConnectDevice = onConnectDevice,
+                            onDisconnectHost = onDisconnectHost,
+                            onRefreshBonded = onRefreshBonded,
+                        )
+                    }
+
+                    if (settings.connectionMode != ConnectionMode.BLUETOOTH) {
+                        UdpSection(
+                            settings = settings,
+                            udpState = udpState,
+                            onHostChange = onUdpHostChange,
+                            onPortChange = onUdpPortChange,
+                            onToggleStreaming = onToggleUdpStreaming,
+                        )
+                    }
+
+                    ControllerOptionsSection(
+                        settings = settings,
+                        btState = btState,
+                        onMappingProfileChange = onMappingProfileChange,
+                        onAnalogTriggersChange = onAnalogTriggersChange,
+                        onHapticsChange = onHapticsChange,
+                        onDeadzoneChange = onDeadzoneChange,
+                        onShowLiveDebugChange = onShowLiveDebugChange,
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerHeader(
+    btState: BluetoothUiState,
+    udpState: UdpUiState,
+    onDismiss: () -> Unit,
+) {
+    val dotColor = when {
+        btState.connectionState == HidConnectionState.CONNECTED || udpState.isReachable ->
+            OledColors.StatusConnected
+        btState.connectionState == HidConnectionState.WAITING_FOR_HOST ||
+            btState.connectionState == HidConnectionState.CONNECTING ||
+            udpState.isStreaming -> OledColors.StatusWaiting
+        btState.connectionState == HidConnectionState.ERROR ||
+            btState.connectionState == HidConnectionState.PERMISSIONS_REQUIRED -> OledColors.StatusError
+        else -> OledColors.StatusIdle
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = "CONTROLLER SETTINGS",
+                color = OledColors.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+            )
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Close settings",
+                tint = OledColors.White,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeSelectorSection(
+    selected: ConnectionMode,
+    onSelect: (ConnectionMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(OledColors.Black)
+            .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(10.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        ConnectionMode.entries.forEach { mode ->
+            val isSelected = mode == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isSelected) OledColors.FillPressed else Color.Transparent)
+                    .border(
+                        width = if (isSelected) 1.dp else 0.dp,
+                        color = if (isSelected) OledColors.Outline else Color.Transparent,
+                        shape = RoundedCornerShape(7.dp),
+                    )
+                    .clickable { onSelect(mode) }
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = mode.label,
+                    color = if (isSelected) OledColors.White else OledColors.TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BluetoothSection(
+    btState: BluetoothUiState,
+    onRequestPermissions: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onRequestDiscoverable: () -> Unit,
+    onToggleScan: () -> Unit,
+    onConnectDevice: (String) -> Unit,
+    onDisconnectHost: () -> Unit,
+    onRefreshBonded: () -> Unit,
+) {
+    SectionCard(title = "BLUETOOTH HID", icon = {
+        Icon(Icons.Outlined.Bluetooth, null, tint = OledColors.White, modifier = Modifier.size(16.dp))
+    }) {
+        Text(
+            text = btState.statusMessage,
+            color = OledColors.TextSecondary,
+            fontSize = 12.sp,
+        )
+        if (btState.connectedDevice != null || btState.reportsSent > 0) {
+            Text(
+                text = "${btState.reportRateHz} Hz • ${btState.reportsSent} reports sent",
+                color = OledColors.StatusConnected,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        when {
+            !btState.isSupported -> {
+                Text("No Bluetooth adapter detected.", color = OledColors.StatusError, fontSize = 11.sp)
+            }
+
+            !btState.hasPermissions -> {
+                CompactPrimaryButton("Grant Bluetooth Permissions", onRequestPermissions)
+            }
+
+            !btState.isBluetoothEnabled -> {
+                CompactPrimaryButton("Enable Bluetooth", onEnableBluetooth)
+            }
+
+            else -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactOutlinedButton(
+                        text = if (btState.isDiscoverable) "Discoverable" else "Discoverable (5m)",
+                        onClick = onRequestDiscoverable,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactOutlinedButton(
+                        text = if (btState.isScanning) "Stop Scan" else "Scan Nearby",
+                        onClick = onToggleScan,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (btState.connectedDevice != null) {
+                    CompactOutlinedButton(
+                        text = "Disconnect ${btState.connectedDevice.name}",
+                        onClick = onDisconnectHost,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                HorizontalDivider(color = OledColors.OutlineSubtle)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "PAIRED HOSTS (${btState.bondedDevices.size})",
+                        color = OledColors.TextSecondary,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Refresh paired devices",
+                        tint = OledColors.TextSecondary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable(onClick = onRefreshBonded),
+                    )
+                }
+
+                if (btState.bondedDevices.isEmpty()) {
+                    Text(
+                        text = "Tap Discoverable, then pair \"Wireless HID Gamepad\" from your TV Box or PC.",
+                        color = OledColors.TextSecondary,
+                        fontSize = 11.sp,
+                    )
+                } else {
+                    btState.bondedDevices.forEach { device ->
+                        DeviceRow(
+                            device = device,
+                            actionLabel = if (device.isConnected) "Disconnect" else "Connect",
+                            onAction = {
+                                if (device.isConnected) onDisconnectHost()
+                                else onConnectDevice(device.address)
+                            },
+                        )
+                    }
+                }
+
+                if (btState.discoveredDevices.isNotEmpty() || btState.isScanning) {
+                    HorizontalDivider(color = OledColors.OutlineSubtle)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.BluetoothSearching,
+                            null,
+                            tint = OledColors.TextSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (btState.isScanning) "SCANNING NEARBY…" else "NEARBY DEVICES",
+                            color = OledColors.TextSecondary,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp,
+                        )
+                    }
+                    btState.discoveredDevices.forEach { device ->
+                        DeviceRow(
+                            device = device,
+                            actionLabel = "Pair",
+                            onAction = { onConnectDevice(device.address) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(
+    device: BluetoothDeviceInfo,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(OledColors.Black)
+            .border(
+                width = 1.dp,
+                color = if (device.isConnected) OledColors.StatusConnected else OledColors.OutlineSubtle,
+                shape = RoundedCornerShape(8.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = device.name,
+                color = OledColors.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = device.address,
+                color = OledColors.TextSecondary,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = actionLabel,
+            color = if (device.isConnected) OledColors.StatusConnected else OledColors.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .border(1.dp, OledColors.Outline, RoundedCornerShape(6.dp))
+                .clickable(onClick = onAction)
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun UdpSection(
+    settings: GamepadSettings,
+    udpState: UdpUiState,
+    onHostChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onToggleStreaming: () -> Unit,
+) {
+    SectionCard(title = "WI-FI XINPUT (PC UDP)", icon = {
+        Icon(Icons.Outlined.Wifi, null, tint = OledColors.White, modifier = Modifier.size(16.dp))
+    }) {
+        Text(
+            text = udpState.statusMessage,
+            color = if (udpState.isReachable) OledColors.StatusConnected else OledColors.TextSecondary,
+            fontSize = 11.sp,
+        )
+        if (udpState.isStreaming) {
+            Text(
+                text = "${udpState.sendRateHz} Hz • ${udpState.packetsSent} packets TX",
+                color = OledColors.TextSecondary,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        val textFieldColors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = OledColors.White,
+            unfocusedBorderColor = OledColors.Outline,
+            focusedTextColor = OledColors.White,
+            unfocusedTextColor = OledColors.White,
+            cursorColor = OledColors.White,
+            focusedLabelColor = OledColors.White,
+            unfocusedLabelColor = OledColors.TextSecondary,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = settings.udpHost,
+                onValueChange = onHostChange,
+                label = { Text("PC IP", fontSize = 11.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = textFieldColors,
+                modifier = Modifier.weight(2f),
+            )
+            OutlinedTextField(
+                value = settings.udpPort,
+                onValueChange = onPortChange,
+                label = { Text("Port", fontSize = 11.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = textFieldColors,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        CompactPrimaryButton(
+            text = if (udpState.isStreaming) "Stop UDP Stream" else "Connect PC (XInput)",
+            onClick = onToggleStreaming,
+        )
+
+        Text(
+            text = "Run pc-server/gamepad_server.py on Windows with ViGEmBus installed.",
+            color = OledColors.TextSecondary,
+            fontSize = 10.sp,
+        )
+    }
+}
+
+@Composable
+private fun ControllerOptionsSection(
+    settings: GamepadSettings,
+    btState: BluetoothUiState,
+    onMappingProfileChange: (ButtonMappingProfile) -> Unit,
+    onAnalogTriggersChange: (Boolean) -> Unit,
+    onHapticsChange: (Boolean) -> Unit,
+    onDeadzoneChange: (Float) -> Unit,
+    onShowLiveDebugChange: (Boolean) -> Unit,
+) {
+    SectionCard(title = "CONTROLLER TUNING") {
+        // Button mapping profile selector
+        Text("Button Profile", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ButtonMappingProfile.entries.forEach { profile ->
+                val selected = profile == settings.mappingProfile
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) OledColors.FillPressed else OledColors.Black)
+                        .border(
+                            1.dp,
+                            if (selected) OledColors.White else OledColors.OutlineSubtle,
+                            RoundedCornerShape(8.dp),
+                        )
+                        .clickable { onMappingProfileChange(profile) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(profile.displayName, color = OledColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(profile.description, color = OledColors.TextSecondary, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = OledColors.OutlineSubtle)
+
+        ToggleRow(
+            title = "Analog Trigger Axes (Brake/Gas)",
+            subtitle = "On: axes + buttons • Off: digital buttons only",
+            checked = settings.analogTriggersEnabled,
+            onCheckedChange = onAnalogTriggersChange,
+        )
+
+        ToggleRow(
+            title = "Haptic Feedback",
+            subtitle = "Subtle tick on button & D-Pad press",
+            checked = settings.hapticsEnabled,
+            onCheckedChange = onHapticsChange,
+        )
+
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Stick Deadzone", color = OledColors.White, fontSize = 12.sp)
+                Text(
+                    text = "${(settings.deadzone * 100f).roundToInt()}%",
+                    color = OledColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Slider(
+                value = settings.deadzone,
+                onValueChange = onDeadzoneChange,
+                valueRange = 0f..0.25f,
+                colors = SliderDefaults.colors(
+                    thumbColor = OledColors.White,
+                    activeTrackColor = OledColors.White,
+                    inactiveTrackColor = OledColors.OutlineSubtle,
+                ),
+            )
+        }
+
+        ToggleRow(
+            title = "Show HID Report Monitor",
+            subtitle = "Displays raw 9-byte hex report on screen",
+            checked = settings.showLiveDebug,
+            onCheckedChange = onShowLiveDebugChange,
+        )
+
+        if (settings.showLiveDebug) {
+            Text(
+                text = "HID IN [01]: ${btState.lastReportHex}",
+                color = OledColors.White,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(OledColors.Black)
+                    .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(6.dp))
+                    .padding(8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    icon: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(OledColors.SurfaceElevated)
+            .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) icon()
+            Text(
+                text = title,
+                color = OledColors.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp,
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = OledColors.White, fontSize = 12.sp)
+            Text(subtitle, color = OledColors.TextSecondary, fontSize = 10.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = OledColors.Black,
+                checkedTrackColor = OledColors.White,
+                uncheckedThumbColor = OledColors.TextSecondary,
+                uncheckedTrackColor = OledColors.Black,
+                uncheckedBorderColor = OledColors.Outline,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun CompactPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(36.dp),
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = OledColors.White,
+            contentColor = OledColors.Black,
+        ),
+    ) {
+        Text(text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CompactOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(34.dp),
+        shape = RoundedCornerShape(8.dp),
+        border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+            brush = SolidColor(OledColors.Outline),
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = OledColors.White),
+    ) {
+        Text(text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
