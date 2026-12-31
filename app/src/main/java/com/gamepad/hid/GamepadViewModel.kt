@@ -15,6 +15,7 @@ import com.gamepad.hid.hid.ButtonMappingProfile
 import com.gamepad.hid.hid.ConsumerUsage
 import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.ControlPlacement
+import com.gamepad.hid.hid.CustomShortcut
 import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadMacro
@@ -43,6 +44,7 @@ enum class ControllerMode(val label: String) {
     REMOTE("Remote"),
     MOUSE("Mouse"),
     KEYBOARD("Keyboard"),
+    PRESENTER("Presenter"),
 }
 
 enum class OrientationMode(val label: String) {
@@ -79,6 +81,8 @@ data class GamepadSettings(
     val mirrorLayout: Boolean = false,
     val remoteBackAsEscape: Boolean = false,
     val mouseSensitivity: Float = 1.4f,
+    val pasteInterKeyDelayMs: Int = 15,
+    val presenterVolumeKeys: Boolean = true,
     val udpHost: String = "192.168.1.100",
     val udpPort: String = "5050",
     val showLiveDebug: Boolean = false,
@@ -116,6 +120,9 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
 
     private val _macro2 = MutableStateFlow(loadMacro(2))
     val macro2: StateFlow<GamepadMacro> = _macro2.asStateFlow()
+
+    private val _customShortcuts = MutableStateFlow(loadCustomShortcuts())
+    val customShortcuts: StateFlow<List<CustomShortcut>> = _customShortcuts.asStateFlow()
 
     private val _recordingMacroSlot = MutableStateFlow<Int?>(null)
     val recordingMacroSlot: StateFlow<Int?> = _recordingMacroSlot.asStateFlow()
@@ -206,7 +213,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         }
 
         resetAllInputs()
-        if (mode != ControllerMode.MOUSE && _airMouseEnabled.value) {
+        if (mode != ControllerMode.MOUSE && mode != ControllerMode.PRESENTER && _airMouseEnabled.value) {
             _airMouseEnabled.value = false
         }
         updateSettings { it.copy(controllerMode = mode) }
@@ -523,12 +530,30 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     fun setMouseButtons(mask: Int) = bluetoothEngine.setMouseButtons(mask)
     fun sendMouseClick(mask: Int) = bluetoothEngine.sendMouseClick(mask)
 
-    // ---- Keyboard helpers ----
+    // ---- Keyboard, Clipboard, Voice & Presenter helpers ----
     fun sendKeyboardText(text: String) {
         if (text.isEmpty()) return
-        bluetoothEngine.sendText(text)
+        bluetoothEngine.sendText(text, interKeyDelayMs = _settings.value.pasteInterKeyDelayMs.toLong())
         val preview = text.replace("\n", "↵").replace("\t", "⇥").replace(" ", "␣")
         _lastKeyboardFeedback.value = "Typed: $preview"
+    }
+
+    fun sendStreamedText(text: String, sourceLabel: String): Int {
+        if (text.isEmpty()) return 0
+        val count = bluetoothEngine.sendText(
+            text = text,
+            interKeyDelayMs = _settings.value.pasteInterKeyDelayMs.toLong(),
+        )
+        _lastKeyboardFeedback.value = if (count > 0) {
+            "$sourceLabel: $count chars"
+        } else {
+            "$sourceLabel: no ASCII chars"
+        }
+        return count
+    }
+
+    fun reportFeedback(message: String) {
+        _lastKeyboardFeedback.value = message
     }
 
     fun sendKeyboardShortcut(label: String, modifiers: Int, keycode: Byte = HidKeycodes.NONE) {
@@ -540,9 +565,27 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         _lastKeyboardFeedback.value = "Sent: $label"
     }
 
+    fun sendPresenterKey(label: String, keycode: Byte) {
+        bluetoothEngine.sendKeyTap(HidModifiers.NONE, keycode)
+        _lastKeyboardFeedback.value = label
+    }
+
+    fun playPresenterTimerAlert() {
+        rumbleController.playTimerAlert()
+    }
+
     fun sendBackspace() {
         bluetoothEngine.sendKeyTap(HidModifiers.NONE, HidKeycodes.BACKSPACE)
         _lastKeyboardFeedback.value = "Sent: Backspace"
+    }
+
+    fun saveCustomShortcut(shortcut: CustomShortcut) {
+        val updated = _customShortcuts.value
+            .filterNot { it.slot == shortcut.slot }
+            .plus(shortcut)
+            .sortedBy { it.slot }
+        _customShortcuts.value = updated
+        persistCustomShortcuts(updated)
     }
 
     // ---- Settings setters ----
@@ -566,6 +609,8 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     fun setSensitivityCurve(curve: Float) = updateSettings { it.copy(sensitivityCurve = curve.coerceIn(0.5f, 2.5f)) }
     fun setFloatingSticks(enabled: Boolean) = updateSettings { it.copy(floatingSticks = enabled) }
     fun setVolumeKeyMapping(mapping: VolumeKeyMapping) = updateSettings { it.copy(volumeKeyMapping = mapping) }
+    fun setPasteInterKeyDelayMs(delayMs: Int) = updateSettings { it.copy(pasteInterKeyDelayMs = delayMs.coerceIn(5, 50)) }
+    fun setPresenterVolumeKeys(enabled: Boolean) = updateSettings { it.copy(presenterVolumeKeys = enabled) }
 
     fun setGyroStickMode(mode: GyroStickMode) {
         updateSettings { it.copy(gyroStickMode = mode) }
@@ -645,7 +690,10 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
 
     private fun syncMotionSensors() {
         val mode = _settings.value.controllerMode
-        val runAirMouse = isForeground && mode == ControllerMode.MOUSE && _airMouseEnabled.value && gyroMouse.isAvailable
+        val runAirMouse = isForeground &&
+            (mode == ControllerMode.MOUSE || mode == ControllerMode.PRESENTER) &&
+            _airMouseEnabled.value &&
+            gyroMouse.isAvailable
         if (runAirMouse) gyroMouse.start() else gyroMouse.stop()
 
         val runGyroGamepad = isForeground && mode == ControllerMode.GAMEPAD && _settings.value.gyroStickMode != GyroStickMode.OFF
@@ -696,6 +744,23 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             .apply()
     }
 
+    private fun loadCustomShortcuts(): List<CustomShortcut> {
+        val defaults = CustomShortcut.defaults()
+        val raw = prefs.getString(KEY_CUSTOM_SHORTCUTS, null) ?: return defaults
+        val parsed = raw.split("\n").mapIndexedNotNull { idx, line ->
+            CustomShortcut.deserialize(line, fallbackSlot = idx + 1)
+        }
+        return if (parsed.isEmpty()) defaults else {
+            defaults.map { def -> parsed.find { it.slot == def.slot } ?: def }
+        }
+    }
+
+    private fun persistCustomShortcuts(list: List<CustomShortcut>) {
+        prefs.edit()
+            .putString(KEY_CUSTOM_SHORTCUTS, list.joinToString("\n") { it.serialize() })
+            .apply()
+    }
+
     private fun loadSettings(): GamepadSettings {
         val controllerMode = prefs.getString(KEY_CONTROLLER_MODE, null)
             ?.let { name -> ControllerMode.entries.find { it.name == name } }
@@ -737,6 +802,8 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             mirrorLayout = prefs.getBoolean(KEY_MIRROR_LAYOUT, false),
             remoteBackAsEscape = prefs.getBoolean(KEY_REMOTE_BACK_ESC, false),
             mouseSensitivity = prefs.getFloat(KEY_MOUSE_SENSITIVITY, 1.4f).coerceIn(0.4f, 3.5f),
+            pasteInterKeyDelayMs = prefs.getInt(KEY_PASTE_DELAY_MS, 15).coerceIn(5, 50),
+            presenterVolumeKeys = prefs.getBoolean(KEY_PRESENTER_VOL_KEYS, true),
             udpHost = prefs.getString(KEY_UDP_HOST, "192.168.1.100") ?: "192.168.1.100",
             udpPort = prefs.getString(KEY_UDP_PORT, DEFAULT_UDP_PORT.toString())
                 ?: DEFAULT_UDP_PORT.toString(),
@@ -767,6 +834,8 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             .putBoolean(KEY_MIRROR_LAYOUT, s.mirrorLayout)
             .putBoolean(KEY_REMOTE_BACK_ESC, s.remoteBackAsEscape)
             .putFloat(KEY_MOUSE_SENSITIVITY, s.mouseSensitivity)
+            .putInt(KEY_PASTE_DELAY_MS, s.pasteInterKeyDelayMs)
+            .putBoolean(KEY_PRESENTER_VOL_KEYS, s.presenterVolumeKeys)
             .putString(KEY_UDP_HOST, s.udpHost)
             .putString(KEY_UDP_PORT, s.udpPort)
             .putBoolean(KEY_SHOW_DEBUG, s.showLiveDebug)
@@ -806,6 +875,8 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_MIRROR_LAYOUT = "mirror_layout"
         private const val KEY_REMOTE_BACK_ESC = "remote_back_esc"
         private const val KEY_MOUSE_SENSITIVITY = "mouse_sensitivity"
+        private const val KEY_PASTE_DELAY_MS = "paste_delay_ms"
+        private const val KEY_PRESENTER_VOL_KEYS = "presenter_vol_keys"
         private const val KEY_UDP_HOST = "udp_host"
         private const val KEY_UDP_PORT = "udp_port"
         private const val KEY_SHOW_DEBUG = "show_debug"
@@ -813,5 +884,6 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_CUSTOM_PROFILES = "custom_profiles"
         private const val KEY_MACRO_1 = "macro_1"
         private const val KEY_MACRO_2 = "macro_2"
+        private const val KEY_CUSTOM_SHORTCUTS = "custom_shortcuts"
     }
 }

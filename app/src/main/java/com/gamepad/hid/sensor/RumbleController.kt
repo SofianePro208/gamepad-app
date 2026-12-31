@@ -7,7 +7,8 @@ import android.os.Vibrator
 import android.os.VibratorManager
 
 /**
- * Drives proportional device vibration from Xbox/XInput rumble motor intensities (0..255).
+ * Drives proportional device vibration from Xbox/XInput rumble motor intensities (0..255)
+ * and subtle notification alerts (such as Presenter countdown completion).
  * Uses [VibratorManager] on Android 12+ (API 31+) with safe fallback to [Vibrator] on API 28–30.
  */
 class RumbleController(context: Context) {
@@ -33,7 +34,6 @@ class RumbleController(context: Context) {
 
         val large = largeMotor.coerceIn(0, 255)
         val small = smallMotor.coerceIn(0, 255)
-        // Weight large (heavy low-freq) motor higher and blend small (sharp high-freq) motor.
         val amplitude = maxOf(large, (small * 0.75f).toInt()).coerceIn(0, 255)
         if (amplitude <= 8) {
             v.cancel()
@@ -46,6 +46,21 @@ class RumbleController(context: Context) {
         } else {
             val scaledMs = (35L + (amplitude / 255f) * 120L).toLong()
             v.vibrate(VibrationEffect.createOneShot(scaledMs, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    /**
+     * Subtle triple-pulse vibration alert when Presenter countdown timer reaches zero.
+     */
+    fun playTimerAlert() {
+        val v = vibrator ?: return
+        if (!v.hasVibrator()) return
+        val timings = longArrayOf(0, 120, 100, 120, 100, 220)
+        val amplitudes = intArrayOf(0, 140, 0, 140, 0, 190)
+        if (v.hasAmplitudeControl()) {
+            v.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+        } else {
+            v.vibrate(VibrationEffect.createWaveform(timings, -1))
         }
     }
 

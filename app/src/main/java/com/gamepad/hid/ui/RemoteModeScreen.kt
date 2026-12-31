@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.hid.hid.ConsumerUsage
+import com.gamepad.hid.hid.CustomShortcut
 import com.gamepad.hid.hid.HidKeycodes
 import com.gamepad.hid.ui.theme.OledColors
 
@@ -63,11 +64,16 @@ import com.gamepad.hid.ui.theme.OledColors
  * Portrait OLED TV Box & Media Remote mode.
  * - D-Pad & OK emit standard Keyboard Arrow + Enter keys for universal Android TV & PC navigation.
  * - Power, Mute, Volume, Media, Home, and Back emit Consumer Control usages (with Escape toggle for Back).
+ * - Includes shared Paste Clipboard, Voice-to-HID, and customizable quick-shortcuts bar.
  */
 @Composable
 fun RemoteModeScreen(
     hapticsEnabled: Boolean,
     backSendsEscape: Boolean,
+    customShortcuts: List<CustomShortcut>,
+    onPasteClipboard: () -> Unit,
+    onVoiceInput: () -> Unit,
+    onSendShortcut: (label: String, modifiers: Int, keycode: Byte) -> Unit,
     onArrowPress: (Byte, String) -> Unit,
     onArrowRelease: () -> Unit,
     onBackTap: () -> Unit,
@@ -243,6 +249,16 @@ fun RemoteModeScreen(
                 onRelease = onArrowRelease,
             )
         }
+
+        // Shared Paste / Voice / Custom Slots / PC & TV Quick Shortcuts Bar
+        ProductivityToolsBar(
+            customShortcuts = customShortcuts,
+            hapticsEnabled = hapticsEnabled,
+            onPasteClipboard = onPasteClipboard,
+            onVoiceInput = onVoiceInput,
+            onSendShortcut = onSendShortcut,
+            onSendConsumerTap = onConsumerTap,
+        )
 
         // Bottom: Volume rocker pill + Media controls + quick Keyboard shortcut
         Column(

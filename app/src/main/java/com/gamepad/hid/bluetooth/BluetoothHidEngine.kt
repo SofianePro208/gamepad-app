@@ -716,12 +716,14 @@ class BluetoothHidEngine(context: Context) {
         }
     }
 
-    fun sendText(text: String) {
-        if (text.isEmpty()) return
+    fun sendText(text: String, interKeyDelayMs: Long = STREAM_KEY_GAP_MS): Int {
+        val sequence = UsQwertyMap.toHidSequence(text)
+        if (sequence.isEmpty()) return 0
+        val gapMs = interKeyDelayMs.coerceIn(4L, 60L)
+        val holdMs = minOf(STREAM_KEY_HOLD_MS, gapMs)
         val up = HidReportDescriptor.encodeKeyboardReport(HidModifiers.NONE, ByteArray(0))
         senderLock.withLock {
-            for (ch in text) {
-                val chord = UsQwertyMap.mapChar(ch) ?: continue
+            for (chord in sequence) {
                 val down = HidReportDescriptor.encodeKeyboardReport(
                     modifiers = chord.modifiers,
                     keycodes = byteArrayOf(chord.keycode),
@@ -730,20 +732,21 @@ class BluetoothHidEngine(context: Context) {
                     QueuedReport(
                         reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
                         payload = down,
-                        minDelayAfterMs = STREAM_KEY_HOLD_MS,
+                        minDelayAfterMs = holdMs,
                     ),
                 )
                 discreteQueue.addLast(
                     QueuedReport(
                         reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
                         payload = up.copyOf(),
-                        minDelayAfterMs = STREAM_KEY_GAP_MS,
+                        minDelayAfterMs = gapMs,
                     ),
                 )
             }
             currentKeyboardReport = up.copyOf()
             senderCondition.signalAll()
         }
+        return sequence.size
     }
 
     // =========================================================================

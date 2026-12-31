@@ -1,14 +1,19 @@
 package com.gamepad.hid
 
 import android.bluetooth.BluetoothAdapter
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,6 +28,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +48,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Gamepad
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Mouse
+import androidx.compose.material.icons.outlined.PresentToAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Icon
@@ -57,6 +65,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,12 +77,14 @@ import com.gamepad.hid.bluetooth.BluetoothPermissions
 import com.gamepad.hid.bluetooth.HidConnectionState
 import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.GamepadButton
+import com.gamepad.hid.hid.PresenterKeys
 import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.ui.ConnectionDrawerOverlay
 import com.gamepad.hid.ui.GamepadSurface
 import com.gamepad.hid.ui.KeyboardModeScreen
 import com.gamepad.hid.ui.LayoutEditorToolbar
 import com.gamepad.hid.ui.MouseModeScreen
+import com.gamepad.hid.ui.PresenterModeScreen
 import com.gamepad.hid.ui.RemoteModeScreen
 import com.gamepad.hid.ui.theme.GamepadTheme
 import com.gamepad.hid.ui.theme.OledColors
@@ -136,28 +147,54 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val mappedButton = mapVolumeKey(keyCode)
-        if (mappedButton != null) {
-            if (event == null || event.repeatCount == 0) {
-                viewModel.setVolumeKeyButton(mappedButton, pressed = true)
+        if (interceptVolumeKeys) {
+            val settings = viewModel.settings.value
+            if (settings.controllerMode == ControllerMode.PRESENTER && settings.presenterVolumeKeys) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_VOLUME_UP -> {
+                        if (event == null || event.repeatCount == 0) {
+                            viewModel.sendPresenterKey("Next Slide", PresenterKeys.NEXT_SLIDE)
+                        }
+                        return true
+                    }
+
+                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        if (event == null || event.repeatCount == 0) {
+                            viewModel.sendPresenterKey("Prev Slide", PresenterKeys.PREV_SLIDE)
+                        }
+                        return true
+                    }
+                }
             }
-            return true
+            val mappedButton = mapGamepadVolumeKey(keyCode, settings)
+            if (mappedButton != null) {
+                if (event == null || event.repeatCount == 0) {
+                    viewModel.setVolumeKeyButton(mappedButton, pressed = true)
+                }
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        val mappedButton = mapVolumeKey(keyCode)
-        if (mappedButton != null) {
-            viewModel.setVolumeKeyButton(mappedButton, pressed = false)
-            return true
+        if (interceptVolumeKeys) {
+            val settings = viewModel.settings.value
+            if (settings.controllerMode == ControllerMode.PRESENTER && settings.presenterVolumeKeys) {
+                if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                    return true
+                }
+            }
+            val mappedButton = mapGamepadVolumeKey(keyCode, settings)
+            if (mappedButton != null) {
+                viewModel.setVolumeKeyButton(mappedButton, pressed = false)
+                return true
+            }
         }
         return super.onKeyUp(keyCode, event)
     }
 
-    private fun mapVolumeKey(keyCode: Int): GamepadButton? {
-        if (!interceptVolumeKeys) return null
-        val settings = viewModel.settings.value
+    private fun mapGamepadVolumeKey(keyCode: Int, settings: GamepadSettings): GamepadButton? {
         if (settings.controllerMode != ControllerMode.GAMEPAD) return null
         return when (settings.volumeKeyMapping) {
             VolumeKeyMapping.OFF -> null
@@ -231,6 +268,7 @@ private fun GamepadApp(
     onRequestEnableBluetooth: () -> Unit,
     onRequestDiscoverable: () -> Unit,
 ) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val btState by viewModel.bluetoothState.collectAsStateWithLifecycle()
     val udpState by viewModel.udpState.collectAsStateWithLifecycle()
@@ -238,6 +276,7 @@ private fun GamepadApp(
     val customProfiles by viewModel.customProfiles.collectAsStateWithLifecycle()
     val macro1 by viewModel.macro1.collectAsStateWithLifecycle()
     val macro2 by viewModel.macro2.collectAsStateWithLifecycle()
+    val customShortcuts by viewModel.customShortcuts.collectAsStateWithLifecycle()
     val recordingMacroSlot by viewModel.recordingMacroSlot.collectAsStateWithLifecycle()
     val ltLocked by viewModel.ltLocked.collectAsStateWithLifecycle()
     val rtLocked by viewModel.rtLocked.collectAsStateWithLifecycle()
@@ -250,14 +289,18 @@ private fun GamepadApp(
     var selectedControl by rememberSaveable { mutableStateOf<ControlId?>(null) }
     var gamepadModeStripExpanded by rememberSaveable { mutableStateOf(false) }
 
-    // Only intercept physical volume buttons during active Gamepad play.
-    LaunchedEffect(settings.controllerMode, settings.volumeKeyMapping, drawerOpen, editingLayout) {
-        onInterceptVolumeKeysChanged(
-            settings.controllerMode == ControllerMode.GAMEPAD &&
-                settings.volumeKeyMapping != VolumeKeyMapping.OFF &&
-                !drawerOpen &&
-                !editingLayout,
-        )
+    LaunchedEffect(
+        settings.controllerMode,
+        settings.volumeKeyMapping,
+        settings.presenterVolumeKeys,
+        drawerOpen,
+        editingLayout,
+    ) {
+        val interceptGamepad = settings.controllerMode == ControllerMode.GAMEPAD &&
+            settings.volumeKeyMapping != VolumeKeyMapping.OFF
+        val interceptPresenter = settings.controllerMode == ControllerMode.PRESENTER &&
+            settings.presenterVolumeKeys
+        onInterceptVolumeKeysChanged((interceptGamepad || interceptPresenter) && !drawerOpen && !editingLayout)
     }
 
     LaunchedEffect(settings.controllerMode, settings.orientationMode) {
@@ -268,7 +311,8 @@ private fun GamepadApp(
                 ControllerMode.GAMEPAD -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 ControllerMode.REMOTE,
                 ControllerMode.MOUSE,
-                ControllerMode.KEYBOARD -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                ControllerMode.KEYBOARD,
+                ControllerMode.PRESENTER -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
         }
         onApplyOrientation(desired)
@@ -286,6 +330,43 @@ private fun GamepadApp(
         viewModel.refreshBluetooth()
         if (grants.values.all { it }) {
             viewModel.bluetoothEngine.toggleDiscovery()
+        }
+    }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        val spoken = matches?.firstOrNull()?.trim().orEmpty()
+        if (spoken.isNotEmpty()) {
+            val sent = viewModel.sendStreamedText(spoken, sourceLabel = "Voice")
+            Toast.makeText(context, "Voice → HID ($sent chars)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun triggerPasteClipboard() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (text.isEmpty()) {
+            viewModel.reportFeedback("Clipboard empty")
+            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sent = viewModel.sendStreamedText(text, sourceLabel = "Paste")
+        val msg = if (sent > 0) "Pasted $sent chars over HID" else "No printable ASCII chars in clipboard"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun triggerVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to type via Bluetooth HID")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.reportFeedback("Speech recognizer unavailable")
+            Toast.makeText(context, "No speech recognition service found on device", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -338,7 +419,6 @@ private fun GamepadApp(
                     .windowInsetsPadding(WindowInsets.displayCutout),
             )
 
-            // Interactive Edit Layout floating toolbar
             if (editingLayout) {
                 LayoutEditorToolbar(
                     profile = layoutProfile,
@@ -361,7 +441,6 @@ private fun GamepadApp(
                 )
             }
 
-            // Floating Macro Recorder badge
             if (recordingMacroSlot != null && !editingLayout && !drawerOpen) {
                 Row(
                     modifier = Modifier
@@ -391,7 +470,6 @@ private fun GamepadApp(
                 }
             }
 
-            // Compact unobtrusive top-right mode-switcher + status/settings pill in Gamepad mode
             if (!drawerOpen && !editingLayout) {
                 Row(
                     modifier = Modifier
@@ -460,7 +538,7 @@ private fun GamepadApp(
                 }
             }
         } else {
-            // Portrait modes: Remote, Mouse/Trackpad, and Keyboard share a sleek top switcher bar
+            // Portrait modes: Remote, Mouse, Keyboard, and Presenter
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -469,9 +547,9 @@ private fun GamepadApp(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ModeSwitcherPillBar(
                         selectedMode = settings.controllerMode,
@@ -489,9 +567,9 @@ private fun GamepadApp(
                                 viewModel.refreshBluetooth()
                                 drawerOpen = true
                             }
-                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -513,6 +591,10 @@ private fun GamepadApp(
                         RemoteModeScreen(
                             hapticsEnabled = settings.hapticsEnabled,
                             backSendsEscape = settings.remoteBackAsEscape,
+                            customShortcuts = customShortcuts,
+                            onPasteClipboard = ::triggerPasteClipboard,
+                            onVoiceInput = ::triggerVoiceInput,
+                            onSendShortcut = viewModel::sendKeyboardShortcut,
                             onArrowPress = viewModel::sendRemoteKeyPress,
                             onArrowRelease = viewModel::sendRemoteKeyRelease,
                             onBackTap = viewModel::sendRemoteBack,
@@ -543,9 +625,26 @@ private fun GamepadApp(
                             focusRequestToken = keyboardFocusToken,
                             hapticsEnabled = settings.hapticsEnabled,
                             lastFeedback = lastKeyboardFeedback,
+                            customShortcuts = customShortcuts,
+                            onPasteClipboard = ::triggerPasteClipboard,
+                            onVoiceInput = ::triggerVoiceInput,
                             onSendText = viewModel::sendKeyboardText,
                             onSendBackspace = viewModel::sendBackspace,
                             onSendShortcut = viewModel::sendKeyboardShortcut,
+                            onSendConsumerTap = viewModel::sendConsumerTap,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    ControllerMode.PRESENTER -> {
+                        PresenterModeScreen(
+                            hapticsEnabled = settings.hapticsEnabled,
+                            airMouseAvailable = viewModel.gyroMouse.isAvailable,
+                            airMouseEnabled = airMouseEnabled,
+                            volumeKeysEnabled = settings.presenterVolumeKeys,
+                            onToggleAirMouse = viewModel::setAirMouseEnabled,
+                            onSendPresenterKey = viewModel::sendPresenterKey,
+                            onTimerAlert = viewModel::playPresenterTimerAlert,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -555,7 +654,6 @@ private fun GamepadApp(
             }
         }
 
-        // Slide-over connection & tuning drawer
         ConnectionDrawerOverlay(
             visible = drawerOpen,
             settings = settings,
@@ -565,6 +663,7 @@ private fun GamepadApp(
             customProfiles = customProfiles,
             macro1 = macro1,
             macro2 = macro2,
+            customShortcuts = customShortcuts,
             onDismiss = { drawerOpen = false },
             onRequestPermissions = {
                 val perms = BluetoothPermissions.requiredRuntimePermissions()
@@ -599,6 +698,9 @@ private fun GamepadApp(
             onDeadzoneChange = viewModel::setDeadzone,
             onRemoteBackAsEscapeChange = viewModel::setRemoteBackAsEscape,
             onMouseSensitivityChange = viewModel::setMouseSensitivity,
+            onPasteDelayChange = viewModel::setPasteInterKeyDelayMs,
+            onPresenterVolumeKeysChange = viewModel::setPresenterVolumeKeys,
+            onSaveCustomShortcut = viewModel::saveCustomShortcut,
             onOpenLayoutEditor = {
                 drawerOpen = false
                 if (settings.controllerMode != ControllerMode.GAMEPAD) {
@@ -655,40 +757,73 @@ private fun ModeSwitcherPillBar(
             .clip(RoundedCornerShape(14.dp))
             .background(OledColors.Black.copy(alpha = 0.92f))
             .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(14.dp))
+            .then(if (compact) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ControllerMode.entries.forEach { mode ->
             val selected = mode == selectedMode
-            Row(
-                modifier = Modifier
-                    .then(if (compact) Modifier else Modifier.weight(1f))
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) OledColors.FillPressed else Color.Transparent)
-                    .border(
-                        width = if (selected) 1.dp else 0.dp,
-                        color = if (selected) OledColors.Outline else Color.Transparent,
-                        shape = RoundedCornerShape(10.dp),
+            if (compact) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) OledColors.FillPressed else Color.Transparent)
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) OledColors.Outline else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelectMode(mode) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = modeIcon(mode),
+                        contentDescription = mode.label,
+                        tint = if (selected) OledColors.White else OledColors.TextSecondary,
+                        modifier = Modifier.size(13.dp),
                     )
-                    .clickable { onSelectMode(mode) }
-                    .padding(horizontal = if (compact) 8.dp else 4.dp, vertical = if (compact) 4.dp else 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-            ) {
-                Icon(
-                    imageVector = modeIcon(mode),
-                    contentDescription = mode.label,
-                    tint = if (selected) OledColors.White else OledColors.TextSecondary,
-                    modifier = Modifier.size(if (compact) 13.dp else 14.dp),
-                )
-                Text(
-                    text = mode.label,
-                    color = if (selected) OledColors.White else OledColors.TextSecondary,
-                    fontSize = if (compact) 10.sp else 11.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                )
+                    Text(
+                        text = mode.label,
+                        color = if (selected) OledColors.White else OledColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                // Stacked icon + label fits all 5 full mode names comfortably in portrait width.
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) OledColors.FillPressed else Color.Transparent)
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) OledColors.Outline else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelectMode(mode) }
+                        .padding(horizontal = 2.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = modeIcon(mode),
+                        contentDescription = mode.label,
+                        tint = if (selected) OledColors.White else OledColors.TextSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = mode.label,
+                        color = if (selected) OledColors.White else OledColors.TextSecondary,
+                        fontSize = 9.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -699,4 +834,5 @@ private fun modeIcon(mode: ControllerMode): ImageVector = when (mode) {
     ControllerMode.REMOTE -> Icons.Outlined.Tv
     ControllerMode.MOUSE -> Icons.Outlined.Mouse
     ControllerMode.KEYBOARD -> Icons.Outlined.Keyboard
+    ControllerMode.PRESENTER -> Icons.Outlined.PresentToAll
 }

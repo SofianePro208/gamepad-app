@@ -67,6 +67,7 @@ import com.gamepad.hid.bluetooth.BluetoothDeviceInfo
 import com.gamepad.hid.bluetooth.BluetoothUiState
 import com.gamepad.hid.bluetooth.HidConnectionState
 import com.gamepad.hid.hid.ButtonMappingProfile
+import com.gamepad.hid.hid.CustomShortcut
 import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadMacro
@@ -86,6 +87,7 @@ fun ConnectionDrawerOverlay(
     customProfiles: List<GamepadLayoutProfile>,
     macro1: GamepadMacro,
     macro2: GamepadMacro,
+    customShortcuts: List<CustomShortcut>,
     onDismiss: () -> Unit,
     onRequestPermissions: () -> Unit,
     onEnableBluetooth: () -> Unit,
@@ -103,6 +105,9 @@ fun ConnectionDrawerOverlay(
     onDeadzoneChange: (Float) -> Unit,
     onRemoteBackAsEscapeChange: (Boolean) -> Unit,
     onMouseSensitivityChange: (Float) -> Unit,
+    onPasteDelayChange: (Int) -> Unit,
+    onPresenterVolumeKeysChange: (Boolean) -> Unit,
+    onSaveCustomShortcut: (CustomShortcut) -> Unit,
     onOpenLayoutEditor: () -> Unit,
     onSelectLayoutProfile: (GamepadLayoutProfile) -> Unit,
     onSaveCustomProfile: (String) -> Unit,
@@ -210,6 +215,14 @@ fun ConnectionDrawerOverlay(
                             onToggleStreaming = onToggleUdpStreaming,
                         )
                     }
+
+                    ProductivitySettingsCard(
+                        settings = settings,
+                        customShortcuts = customShortcuts,
+                        onPasteDelayChange = onPasteDelayChange,
+                        onPresenterVolumeKeysChange = onPresenterVolumeKeysChange,
+                        onSaveCustomShortcut = onSaveCustomShortcut,
+                    )
 
                     GamepadProSettingsCard(
                         settings = settings,
