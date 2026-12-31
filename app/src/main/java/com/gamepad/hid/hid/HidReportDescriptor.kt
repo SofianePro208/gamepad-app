@@ -28,6 +28,7 @@ package com.gamepad.hid.hid
  * automatically, so payload arrays contain strictly the bytes listed above.
  */
 object HidReportDescriptor {
+    const val REPORT_ID_NONE: Int = 0
     const val REPORT_ID_GAMEPAD: Int = 1
     const val REPORT_ID_MOUSE: Int = 2
     const val REPORT_ID_KEYBOARD: Int = 3
@@ -42,10 +43,95 @@ object HidReportDescriptor {
     const val KEYBOARD_REPORT_SIZE: Int = 8
     const val CONSUMER_REPORT_SIZE: Int = 2
 
+    /**
+     * Returns the exact wire payload byte count (EXCLUDING Report ID) for a given profile mode
+     * and Report ID, or null if the combination is invalid for that descriptor.
+     */
+    fun expectedPayloadSize(mode: HidProfileMode, reportId: Int): Int? = when (mode) {
+        HidProfileMode.GAMEPAD_ONLY -> when (reportId) {
+            REPORT_ID_NONE -> GAMEPAD_REPORT_SIZE
+            else -> null
+        }
+
+        HidProfileMode.COMPOSITE_4IN1 -> when (reportId) {
+            REPORT_ID_GAMEPAD -> GAMEPAD_REPORT_SIZE
+            REPORT_ID_MOUSE -> MOUSE_REPORT_SIZE
+            REPORT_ID_KEYBOARD -> KEYBOARD_REPORT_SIZE
+            REPORT_ID_CONSUMER -> CONSUMER_REPORT_SIZE
+            else -> null
+        }
+    }
+
     const val UDP_MAGIC_0: Byte = 'G'.code.toByte()
     const val UDP_MAGIC_1: Byte = 'P'.code.toByte()
     const val UDP_VERSION: Byte = 1
     const val UDP_PACKET_SIZE_BYTES: Int = 14
+
+    /**
+     * Standalone single-report Gamepad descriptor with NO Report ID (`reportId = 0`, `SUBCLASS2_GAMEPAD`).
+     * Maximum compatibility for Google TV / Android TV boxes that reject composite HID descriptors.
+     * Payload is strictly 9 bytes (no Report ID byte at index 0).
+     */
+    val GAMEPAD_ONLY_DESCRIPTOR: ByteArray = byteArrayOf(
+        0x05.toByte(), 0x01.toByte(), // USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x05.toByte(), // USAGE (Game Pad)
+        0xA1.toByte(), 0x01.toByte(), // COLLECTION (Application)
+
+        // 16 Buttons (2 bytes)
+        0x05.toByte(), 0x09.toByte(), //   USAGE_PAGE (Button)
+        0x19.toByte(), 0x01.toByte(), //   USAGE_MINIMUM (Button 1)
+        0x29.toByte(), 0x10.toByte(), //   USAGE_MAXIMUM (Button 16)
+        0x15.toByte(), 0x00.toByte(), //   LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x01.toByte(), //   LOGICAL_MAXIMUM (1)
+        0x75.toByte(), 0x01.toByte(), //   REPORT_SIZE (1)
+        0x95.toByte(), 0x10.toByte(), //   REPORT_COUNT (16)
+        0x81.toByte(), 0x02.toByte(), //   INPUT (Data,Var,Abs)
+
+        // Hat Switch (D-Pad, 8 directions + Null State = neutral) + 4-bit padding (1 byte)
+        0x05.toByte(), 0x01.toByte(), //   USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x39.toByte(), //   USAGE (Hat switch)
+        0x15.toByte(), 0x00.toByte(), //   LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x07.toByte(), //   LOGICAL_MAXIMUM (7)
+        0x35.toByte(), 0x00.toByte(), //   PHYSICAL_MINIMUM (0)
+        0x46.toByte(), 0x3B.toByte(), 0x01.toByte(), // PHYSICAL_MAXIMUM (315)
+        0x65.toByte(), 0x14.toByte(), //   UNIT (Eng Rot: Angular Pos)
+        0x75.toByte(), 0x04.toByte(), //   REPORT_SIZE (4)
+        0x95.toByte(), 0x01.toByte(), //   REPORT_COUNT (1)
+        0x81.toByte(), 0x42.toByte(), //   INPUT (Data,Var,Abs,Null State)
+
+        // Reset Physical Min/Max and Unit globals
+        0x35.toByte(), 0x00.toByte(), //   PHYSICAL_MINIMUM (0)
+        0x45.toByte(), 0x00.toByte(), //   PHYSICAL_MAXIMUM (0)
+        0x65.toByte(), 0x00.toByte(), //   UNIT (None)
+
+        // 4 constant padding bits
+        0x75.toByte(), 0x04.toByte(), //   REPORT_SIZE (4)
+        0x95.toByte(), 0x01.toByte(), //   REPORT_COUNT (1)
+        0x81.toByte(), 0x01.toByte(), //   INPUT (Cnst,Var,Abs)
+
+        // 4 Analog Axes: Left X, Left Y, Right X (Z), Right Y (Rz) in [-127, 127] (4 bytes)
+        0x05.toByte(), 0x01.toByte(), //   USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(), //   USAGE (X)
+        0x09.toByte(), 0x31.toByte(), //   USAGE (Y)
+        0x09.toByte(), 0x32.toByte(), //   USAGE (Z)
+        0x09.toByte(), 0x35.toByte(), //   USAGE (Rz)
+        0x15.toByte(), 0x81.toByte(), //   LOGICAL_MINIMUM (-127)
+        0x25.toByte(), 0x7F.toByte(), //   LOGICAL_MAXIMUM (127)
+        0x75.toByte(), 0x08.toByte(), //   REPORT_SIZE (8)
+        0x95.toByte(), 0x04.toByte(), //   REPORT_COUNT (4)
+        0x81.toByte(), 0x02.toByte(), //   INPUT (Data,Var,Abs)
+
+        // 2 Analog Trigger Axes: LT (Brake), RT (Accelerator) in [0, 255] (2 bytes)
+        0x05.toByte(), 0x02.toByte(), //   USAGE_PAGE (Simulation Controls)
+        0x09.toByte(), 0xC5.toByte(), //   USAGE (Brake)
+        0x09.toByte(), 0xC4.toByte(), //   USAGE (Accelerator)
+        0x15.toByte(), 0x00.toByte(), //   LOGICAL_MINIMUM (0)
+        0x26.toByte(), 0xFF.toByte(), 0x00.toByte(), // LOGICAL_MAXIMUM (255)
+        0x75.toByte(), 0x08.toByte(), //   REPORT_SIZE (8)
+        0x95.toByte(), 0x02.toByte(), //   REPORT_COUNT (2)
+        0x81.toByte(), 0x02.toByte(), //   INPUT (Data,Var,Abs)
+        0xC0.toByte(),                // END_COLLECTION
+    )
 
     val DESCRIPTOR: ByteArray = byteArrayOf(
         // =========================================================================
@@ -89,6 +175,7 @@ object HidReportDescriptor {
         0x81.toByte(), 0x01.toByte(), //   INPUT (Cnst,Var,Abs)
 
         // 4 Analog Axes: Left X, Left Y, Right X (Z), Right Y (Rz) in [-127, 127] (4 bytes)
+        0x05.toByte(), 0x01.toByte(), //   USAGE_PAGE (Generic Desktop)
         0x09.toByte(), 0x30.toByte(), //   USAGE (X)
         0x09.toByte(), 0x31.toByte(), //   USAGE (Y)
         0x09.toByte(), 0x32.toByte(), //   USAGE (Z)

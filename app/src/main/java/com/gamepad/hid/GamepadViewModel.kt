@@ -29,6 +29,7 @@ import com.gamepad.hid.hid.GamepadState
 import com.gamepad.hid.hid.GyroStickMode
 import com.gamepad.hid.hid.HidKeycodes
 import com.gamepad.hid.hid.HidModifiers
+import com.gamepad.hid.hid.HidProfileMode
 import com.gamepad.hid.hid.MacroStep
 import com.gamepad.hid.hid.OledTimeout
 import com.gamepad.hid.hid.VolumeKeyMapping
@@ -71,6 +72,7 @@ data class GamepadSettings(
     val controllerMode: ControllerMode = ControllerMode.GAMEPAD,
     val orientationMode: OrientationMode = OrientationMode.AUTO,
     val connectionMode: ConnectionMode = ConnectionMode.BLUETOOTH,
+    val hidProfileMode: HidProfileMode = HidProfileMode.COMPOSITE_4IN1,
     val mappingProfile: ButtonMappingProfile = ButtonMappingProfile.ANDROID_LINUX_STANDARD,
     val analogTriggersEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
@@ -208,6 +210,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             gyroMouse.setSensitivity(current.mouseSensitivity)
             gyroGamepad.updateConfig(current.gyroStickMode, current.gyroSensitivity, displayRotation)
             rumbleController.setEnabled(current.rumbleEnabled)
+            bluetoothEngine.setHidProfileMode(current.hidProfileMode)
             bluetoothEngine.updateSettings(
                 mappingProfile = current.mappingProfile,
                 analogTriggersEnabled = current.analogTriggersEnabled,
@@ -715,6 +718,23 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setHidProfileMode(mode: HidProfileMode) {
+        if (_settings.value.hidProfileMode == mode) return
+        resetAllInputs()
+        updateSettings { old ->
+            val nextControllerMode = if (mode == HidProfileMode.GAMEPAD_ONLY &&
+                old.controllerMode != ControllerMode.GAMEPAD
+            ) {
+                ControllerMode.GAMEPAD
+            } else {
+                old.controllerMode
+            }
+            old.copy(hidProfileMode = mode, controllerMode = nextControllerMode)
+        }
+        bluetoothEngine.setHidProfileMode(mode)
+        syncMotionSensors()
+    }
+
     fun setMappingProfile(profile: ButtonMappingProfile) = updateSettings { it.copy(mappingProfile = profile) }
     fun setAnalogTriggersEnabled(enabled: Boolean) = updateSettings { it.copy(analogTriggersEnabled = enabled) }
     fun setHapticsEnabled(enabled: Boolean) = updateSettings { it.copy(hapticsEnabled = enabled) }
@@ -955,6 +975,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         val connectionMode = safeGetString(KEY_CONNECTION_MODE)
             ?.let { name -> ConnectionMode.entries.find { it.name == name } }
             ?: ConnectionMode.BLUETOOTH
+        val hidProfileMode = HidProfileMode.fromName(safeGetString(KEY_HID_PROFILE_MODE))
         val profile = safeGetString(KEY_MAPPING_PROFILE)
             ?.let { name -> ButtonMappingProfile.entries.find { it.name == name } }
             ?: ButtonMappingProfile.ANDROID_LINUX_STANDARD
@@ -968,6 +989,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             controllerMode = controllerMode,
             orientationMode = orientationMode,
             connectionMode = connectionMode,
+            hidProfileMode = hidProfileMode,
             mappingProfile = profile,
             analogTriggersEnabled = safeGetBoolean(KEY_ANALOG_TRIGGERS, true),
             hapticsEnabled = safeGetBoolean(KEY_HAPTICS, true),
@@ -1006,6 +1028,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         putString(KEY_CONTROLLER_MODE, s.controllerMode.name)
         putString(KEY_ORIENTATION_MODE, s.orientationMode.name)
         putString(KEY_CONNECTION_MODE, s.connectionMode.name)
+        putString(KEY_HID_PROFILE_MODE, s.hidProfileMode.name)
         putString(KEY_MAPPING_PROFILE, s.mappingProfile.name)
         putBoolean(KEY_ANALOG_TRIGGERS, s.analogTriggersEnabled)
         putBoolean(KEY_HAPTICS, s.hapticsEnabled)
@@ -1050,6 +1073,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_CONTROLLER_MODE = "controller_mode"
         private const val KEY_ORIENTATION_MODE = "orientation_mode"
         private const val KEY_CONNECTION_MODE = "connection_mode"
+        private const val KEY_HID_PROFILE_MODE = "hid_profile_mode"
         private const val KEY_MAPPING_PROFILE = "mapping_profile"
         private const val KEY_ANALOG_TRIGGERS = "analog_triggers"
         private const val KEY_HAPTICS = "haptics"

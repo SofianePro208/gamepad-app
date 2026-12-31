@@ -20,6 +20,7 @@ import com.gamepad.hid.hid.ButtonMappingProfile
 import com.gamepad.hid.hid.ConsumerUsage
 import com.gamepad.hid.hid.GamepadState
 import com.gamepad.hid.hid.HidModifiers
+import com.gamepad.hid.hid.HidProfileMode
 import com.gamepad.hid.hid.HidReportDescriptor
 import com.gamepad.hid.hid.MouseButtons
 import com.gamepad.hid.hid.UsQwertyMap
@@ -65,7 +66,16 @@ data class BluetoothUiState(
     val reportsSent: Long = 0L,
     val reportRateHz: Int = 0,
     val lastReportHex: String = "[01] 00 00 08 00 00 00 00 00 00",
-)
+    val hidProfileMode: HidProfileMode = HidProfileMode.COMPOSITE_4IN1,
+    val registrationStatus: String = "WAIT",
+    val lastConnectResult: Boolean? = null,
+    val lastStateEvent: String = "INIT",
+) {
+    fun diagnosticLine(): String {
+        val connectStr = lastConnectResult?.toString() ?: "—"
+        return "Reg: $registrationStatus | Mode: ${hidProfileMode.shortLabel} | connect(): $connectStr | LastState: $lastStateEvent"
+    }
+}
 
 private data class QueuedReport(
     val reportId: Int,
@@ -74,16 +84,15 @@ private data class QueuedReport(
 )
 
 /**
- * Manages a single persistent Android [BluetoothHidDevice] composite connection exposing
- * 4 Report IDs simultaneously without reconnecting:
- *   - Report ID 1: Gamepad (9 bytes)
- *   - Report ID 2: Mouse / Trackpad (4 bytes)
- *   - Report ID 3: Standard Boot-Compatible Keyboard (8 bytes)
- *   - Report ID 4: Consumer Control / TV Remote & Media (2 bytes)
+ * Manages a persistent Android [BluetoothHidDevice] connection supporting two selectable profiles:
+ *   - [HidProfileMode.COMPOSITE_4IN1]: Report IDs 1..4 (`SUBCLASS1_COMBO`) for Gamepad, Mouse,
+ *     Boot Keyboard, and Consumer Control without reconnecting.
+ *   - [HidProfileMode.GAMEPAD_ONLY]: Single standard Gamepad descriptor with NO Report ID
+ *     (`reportId = 0`, `SUBCLASS2_GAMEPAD`) for Google TV / Android TV boxes that reject composite HID.
  *
- * Discrete Keyboard, Consumer, and Mouse button transitions are serialized via a FIFO queue
- * so rapid typing and taps never drop or reorder. Continuous Gamepad sticks and Mouse deltas
- * coalesce at up to 125 Hz (8 ms pacing) with immediate edge bypass for buttons and releases.
+ * CRITICAL: Android's `BluetoothHidDevice.sendReport(host, reportId, payload)` and
+ * `replyReport(host, type, reportId, payload)` automatically prepend `reportId` when `reportId > 0`.
+ * Payload arrays therefore NEVER include the Report ID byte at index 0.
  */
 class BluetoothHidEngine(context: Context) {
     private val appContext = context.applicationContext
@@ -115,6 +124,7 @@ class BluetoothHidEngine(context: Context) {
             } else {
                 "Initializing Bluetooth HID…"
             },
+            lastStateEvent = if (bluetoothAdapter == null) "UNSUPPORTED" else "INIT",
         ),
     )
     val uiState: StateFlow<BluetoothUiState> = _uiState.asStateFlow()
@@ -126,7 +136,16 @@ class BluetoothHidEngine(context: Context) {
     private var hostDevice: BluetoothDevice? = null
 
     @Volatile
+    private var isHostConnected: Boolean = false
+
+    @Volatile
     private var isAppRegistered: Boolean = false
+
+    @Volatile
+    private var pendingReregister: Boolean = false
+
+    @Volatile
+    private var activeProfileMode: HidProfileMode = HidProfileMode.COMPOSITE_4IN1
 
     @Volatile
     private var isStarted: Boolean = false
@@ -156,7 +175,7 @@ class BluetoothHidEngine(context: Context) {
     private var senderRunning = false
     private var senderThread: Thread? = null
 
-    // Report ID 1: Gamepad state
+    // Gamepad state (Report ID 1 in Composite mode, Report ID 0 in Gamepad-Only mode)
     private var pendingGamepadState: GamepadState = GamepadState.NEUTRAL
     private var pendingGamepadVersion: Long = 0L
     private var sentGamepadVersion: Long = 0L
@@ -185,25 +204,54 @@ class BluetoothHidEngine(context: Context) {
     private var windowStartNs: Long = 0L
     private var lastTelemetryUpdateNs: Long = 0L
 
-    private val sdpSettings = BluetoothHidDeviceAppSdpSettings(
-        "Wireless HID Controller",
-        "4-in-1 Composite HID (Gamepad, Remote, Mouse, Keyboard)",
-        "Android HID Controller",
-        BluetoothHidDevice.SUBCLASS1_COMBO,
-        HidReportDescriptor.DESCRIPTOR,
-    )
+    private fun sdpSettingsFor(mode: HidProfileMode): BluetoothHidDeviceAppSdpSettings = when (mode) {
+        HidProfileMode.COMPOSITE_4IN1 -> BluetoothHidDeviceAppSdpSettings(
+            "Wireless HID Controller",
+            "4-in-1 Composite HID (Gamepad, Remote, Mouse, Keyboard)",
+            "Android HID Controller",
+            BluetoothHidDevice.SUBCLASS1_COMBO,
+            HidReportDescriptor.DESCRIPTOR,
+        )
+
+        HidProfileMode.GAMEPAD_ONLY -> BluetoothHidDeviceAppSdpSettings(
+            "Wireless HID Gamepad",
+            "Standard Bluetooth HID Gamepad",
+            "Android HID Controller",
+            BluetoothHidDevice.SUBCLASS2_GAMEPAD,
+            HidReportDescriptor.GAMEPAD_ONLY_DESCRIPTOR,
+        )
+    }
 
     private val hidCallback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             try {
-                Log.i(TAG, "onAppStatusChanged: registered=$registered, plugged=${pluggedDevice?.address}")
+                Log.i(TAG, "onAppStatusChanged: registered=$registered, plugged=${pluggedDevice?.address}, mode=${activeProfileMode.shortLabel}")
                 isAppRegistered = registered
 
                 if (!registered) {
+                    isHostConnected = false
                     hostDevice = null
+                    clearLocalInputState()
+                    if (pendingReregister && hidDevice != null && _uiState.value.isBluetoothEnabled) {
+                        pendingReregister = false
+                        _uiState.update {
+                            it.copy(
+                                isProfileReady = false,
+                                registrationStatus = "WAIT",
+                                connectedDevice = null,
+                                connectionState = HidConnectionState.INITIALIZING,
+                                statusMessage = "Switching HID mode to ${activeProfileMode.shortLabel}…",
+                                lastStateEvent = "REREGISTER",
+                            )
+                        }
+                        registerHidApp()
+                        return
+                    }
+                    pendingReregister = false
                     _uiState.update {
                         it.copy(
                             isProfileReady = false,
+                            registrationStatus = "FAIL",
                             connectedDevice = null,
                             connectionState = resolveIdleState(),
                             statusMessage = if (it.isBluetoothEnabled) {
@@ -211,30 +259,41 @@ class BluetoothHidEngine(context: Context) {
                             } else {
                                 "Bluetooth is turned off"
                             },
+                            lastStateEvent = "UNREG",
                         )
                     }
                     return
                 }
 
-                if (pluggedDevice != null) {
+                pendingReregister = false
+                val pluggedActuallyConnected = pluggedDevice != null && isDeviceProfileConnected(pluggedDevice)
+                if (pluggedDevice != null && pluggedActuallyConnected) {
                     hostDevice = pluggedDevice
+                    isHostConnected = true
                     val info = toDeviceInfo(pluggedDevice, isConnected = true)
                     _uiState.update {
                         it.copy(
                             isProfileReady = true,
+                            registrationStatus = "OK",
                             connectedDevice = info,
                             connectionState = HidConnectionState.CONNECTED,
                             statusMessage = "Connected to ${info.name}",
+                            lastStateEvent = "PLUGGED_CONNECTED",
                         )
                     }
                     refreshBondedDevices()
                     requestImmediateGamepadSend()
                 } else {
+                    isHostConnected = false
+                    hostDevice = null
                     _uiState.update {
                         it.copy(
                             isProfileReady = true,
+                            registrationStatus = "OK",
+                            connectedDevice = null,
                             connectionState = HidConnectionState.WAITING_FOR_HOST,
                             statusMessage = "Ready — pair or tap a host device",
+                            lastStateEvent = "REG_OK",
                         )
                     }
                     refreshBondedDevices()
@@ -250,35 +309,50 @@ class BluetoothHidEngine(context: Context) {
                 when (state) {
                     BluetoothProfile.STATE_CONNECTED -> {
                         hostDevice = device
+                        isHostConnected = device != null
                         val info = device?.let { toDeviceInfo(it, isConnected = true) }
                         _uiState.update {
                             it.copy(
                                 connectedDevice = info,
                                 connectionState = HidConnectionState.CONNECTED,
                                 statusMessage = "Connected to ${info?.name ?: "Host"}",
+                                lastStateEvent = "CONNECTED",
                             )
                         }
                         refreshBondedDevices()
-                        resetAllReports()
+                        // Send strictly a single neutral Gamepad report on connect (avoid multi-report burst).
+                        clearLocalInputState()
+                        requestImmediateGamepadSend()
                     }
 
                     BluetoothProfile.STATE_CONNECTING -> {
+                        isHostConnected = false
                         val name = safeDeviceName(device)
                         _uiState.update {
                             it.copy(
                                 connectionState = HidConnectionState.CONNECTING,
                                 statusMessage = "Connecting to $name…",
+                                lastStateEvent = "CONNECTING",
                             )
                         }
                     }
 
                     BluetoothProfile.STATE_DISCONNECTING -> {
+                        isHostConnected = false
+                        clearLocalInputState()
                         val name = safeDeviceName(device)
-                        _uiState.update { it.copy(statusMessage = "Disconnecting from $name…") }
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = "Disconnecting from $name…",
+                                lastStateEvent = "DISCONNECTING",
+                            )
+                        }
                     }
 
                     BluetoothProfile.STATE_DISCONNECTED -> {
-                        if (hostDevice?.address == device?.address) {
+                        isHostConnected = false
+                        val devAddr = try { device?.address } catch (_: Throwable) { null }
+                        if (hostDevice?.address == devAddr || devAddr == null) {
                             hostDevice = null
                         }
                         clearLocalInputState()
@@ -292,6 +366,7 @@ class BluetoothHidEngine(context: Context) {
                                 } else {
                                     "Disconnected"
                                 },
+                                lastStateEvent = "DISCONNECTED",
                             )
                         }
                         refreshBondedDevices()
@@ -306,37 +381,71 @@ class BluetoothHidEngine(context: Context) {
             val proxy = hidDevice ?: return
             if (device == null || !BluetoothPermissions.hasConnectPermission(appContext)) return
             try {
-                if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
-                    proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
-                    return
-                }
-                val payload: ByteArray? = senderLock.withLock {
-                    when (id.toInt() and 0xFF) {
-                        HidReportDescriptor.REPORT_ID_GAMEPAD ->
-                            HidReportDescriptor.encodeInputReport(
-                                state = pendingGamepadState,
-                                mappingProfile = mappingProfile,
-                                analogTriggersEnabled = analogTriggersEnabled,
-                                deadzone = deadzone,
-                                sensitivityCurve = sensitivityCurve,
-                            )
+                val reportId = id.toInt() and 0xFF
+                Log.d(TAG, "onGetReport: type=$type, id=$reportId, buf=$bufferSize, mode=${activeProfileMode.shortLabel}")
+                when (type) {
+                    BluetoothHidDevice.REPORT_TYPE_INPUT -> {
+                        val payload: ByteArray? = senderLock.withLock {
+                            when (activeProfileMode) {
+                                HidProfileMode.GAMEPAD_ONLY -> {
+                                    if (reportId == HidReportDescriptor.REPORT_ID_NONE) {
+                                        HidReportDescriptor.encodeInputReport(
+                                            state = pendingGamepadState,
+                                            mappingProfile = mappingProfile,
+                                            analogTriggersEnabled = analogTriggersEnabled,
+                                            deadzone = deadzone,
+                                            sensitivityCurve = sensitivityCurve,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }
 
-                        HidReportDescriptor.REPORT_ID_MOUSE ->
-                            HidReportDescriptor.encodeMouseReport(mouseButtons, 0, 0, 0)
+                                HidProfileMode.COMPOSITE_4IN1 -> when (reportId) {
+                                    HidReportDescriptor.REPORT_ID_GAMEPAD ->
+                                        HidReportDescriptor.encodeInputReport(
+                                            state = pendingGamepadState,
+                                            mappingProfile = mappingProfile,
+                                            analogTriggersEnabled = analogTriggersEnabled,
+                                            deadzone = deadzone,
+                                            sensitivityCurve = sensitivityCurve,
+                                        )
 
-                        HidReportDescriptor.REPORT_ID_KEYBOARD ->
-                            currentKeyboardReport.copyOf()
+                                    HidReportDescriptor.REPORT_ID_MOUSE ->
+                                        HidReportDescriptor.encodeMouseReport(mouseButtons, 0, 0, 0)
 
-                        HidReportDescriptor.REPORT_ID_CONSUMER ->
-                            HidReportDescriptor.encodeConsumerReport(currentConsumerUsage)
+                                    HidReportDescriptor.REPORT_ID_KEYBOARD ->
+                                        currentKeyboardReport.copyOf()
 
-                        else -> null
+                                    HidReportDescriptor.REPORT_ID_CONSUMER ->
+                                        HidReportDescriptor.encodeConsumerReport(currentConsumerUsage)
+
+                                    else -> null
+                                }
+                            }
+                        }
+                        if (payload != null) {
+                            // Never prepend reportId inside payload; replyReport takes id separately.
+                            val sized = if (bufferSize > 0 && payload.size > bufferSize) {
+                                payload.copyOf(bufferSize)
+                            } else {
+                                payload
+                            }
+                            proxy.replyReport(device, type, id, sized)
+                        } else {
+                            proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
+                        }
                     }
-                }
-                if (payload != null) {
-                    proxy.replyReport(device, type, id, payload)
-                } else {
-                    proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
+
+                    BluetoothHidDevice.REPORT_TYPE_OUTPUT -> {
+                        // Return neutral LED/output byte so strict Google TV handshakes succeed.
+                        val reply = byteArrayOf(0x00)
+                        proxy.replyReport(device, type, id, reply)
+                    }
+
+                    else -> {
+                        proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                    }
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Error in onGetReport", e)
@@ -347,19 +456,30 @@ class BluetoothHidEngine(context: Context) {
             val proxy = hidDevice ?: return
             if (device == null || !BluetoothPermissions.hasConnectPermission(appContext)) return
             try {
-                proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                Log.d(TAG, "onSetReport: type=$type, id=${id.toInt() and 0xFF}, len=${data?.size ?: 0}")
+                // Acknowledge SET_REPORT with SUCCESS so Google TV / Android TV hosts do not drop the link.
+                proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
             } catch (e: Throwable) {
                 Log.w(TAG, "Error in onSetReport", e)
             }
         }
 
         override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
-            Log.d(TAG, "onSetProtocol: protocol=$protocol")
+            val proxy = hidDevice ?: return
+            if (device == null || !BluetoothPermissions.hasConnectPermission(appContext)) return
+            try {
+                Log.d(TAG, "onSetProtocol: protocol=$protocol")
+                // Acknowledge SET_PROTOCOL with SUCCESS for strict HID host state machines.
+                proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error in onSetProtocol", e)
+            }
         }
 
         override fun onVirtualCableUnplug(device: BluetoothDevice?) {
             try {
                 Log.i(TAG, "onVirtualCableUnplug: device=${device?.address}")
+                isHostConnected = false
                 if (hostDevice?.address == device?.address) {
                     hostDevice = null
                 }
@@ -368,7 +488,9 @@ class BluetoothHidEngine(context: Context) {
                     it.copy(
                         connectedDevice = null,
                         connectionState = resolveIdleState(),
+                        reportRateHz = 0,
                         statusMessage = "Host unplugged controller",
+                        lastStateEvent = "UNPLUG",
                     )
                 }
                 refreshBondedDevices()
@@ -384,6 +506,12 @@ class BluetoothHidEngine(context: Context) {
                 if (profile != BluetoothProfile.HID_DEVICE) return
                 Log.i(TAG, "HID_DEVICE profile proxy connected")
                 hidDevice = proxy as? BluetoothHidDevice
+                _uiState.update {
+                    it.copy(
+                        registrationStatus = "WAIT",
+                        lastStateEvent = "PROXY_OK",
+                    )
+                }
                 registerHidApp()
             } catch (e: Throwable) {
                 Log.w(TAG, "Error in onServiceConnected", e)
@@ -396,13 +524,19 @@ class BluetoothHidEngine(context: Context) {
                 Log.i(TAG, "HID_DEVICE profile proxy disconnected")
                 hidDevice = null
                 hostDevice = null
+                isHostConnected = false
                 isAppRegistered = false
+                pendingReregister = false
+                clearLocalInputState()
                 _uiState.update {
                     it.copy(
                         isProfileReady = false,
+                        registrationStatus = "FAIL",
                         connectedDevice = null,
+                        reportRateHz = 0,
                         connectionState = resolveIdleState(),
                         statusMessage = "HID service disconnected",
+                        lastStateEvent = "PROXY_DISC",
                     )
                 }
             } catch (e: Throwable) {
@@ -422,8 +556,10 @@ class BluetoothHidEngine(context: Context) {
                                 _uiState.update {
                                     it.copy(
                                         isBluetoothEnabled = true,
+                                        registrationStatus = "WAIT",
                                         connectionState = HidConnectionState.INITIALIZING,
                                         statusMessage = "Bluetooth enabled — registering HID…",
+                                        lastStateEvent = "BT_ON",
                                     )
                                 }
                                 acquireHidProxy()
@@ -432,19 +568,23 @@ class BluetoothHidEngine(context: Context) {
 
                             BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
                                 hostDevice = null
+                                isHostConnected = false
                                 isAppRegistered = false
+                                pendingReregister = false
                                 hidDevice = null
                                 clearLocalInputState()
                                 _uiState.update {
                                     it.copy(
                                         isBluetoothEnabled = false,
                                         isProfileReady = false,
+                                        registrationStatus = "OFF",
                                         isDiscoverable = false,
                                         isScanning = false,
                                         connectedDevice = null,
                                         reportRateHz = 0,
                                         connectionState = HidConnectionState.BLUETOOTH_OFF,
                                         statusMessage = "Bluetooth is turned off",
+                                        lastStateEvent = "BT_OFF",
                                     )
                                 }
                             }
@@ -478,6 +618,7 @@ class BluetoothHidEngine(context: Context) {
                                         it.address == devAddr
                                     },
                                     statusMessage = "Paired with ${safeDeviceName(device)}",
+                                    lastStateEvent = "BONDED",
                                 )
                             }
                         }
@@ -486,7 +627,7 @@ class BluetoothHidEngine(context: Context) {
                     BluetoothDevice.ACTION_FOUND -> {
                         val device = extractBluetoothDevice(intent) ?: return
                         if (!BluetoothPermissions.hasConnectPermission(appContext)) return
-                        val info = toDeviceInfo(device, isConnected = hostDevice?.address == device.address)
+                        val info = toDeviceInfo(device, isConnected = isHostConnected && hostDevice?.address == device.address)
                         if (info.isBonded || info.name == info.address) return
                         _uiState.update { state ->
                             if (state.discoveredDevices.any { it.address == info.address }) {
@@ -544,8 +685,10 @@ class BluetoothHidEngine(context: Context) {
                 _uiState.update {
                     it.copy(
                         isSupported = false,
+                        registrationStatus = "FAIL",
                         connectionState = HidConnectionState.UNSUPPORTED,
                         statusMessage = "Bluetooth is not supported on this device",
+                        lastStateEvent = "UNSUPPORTED",
                     )
                 }
                 return
@@ -556,8 +699,10 @@ class BluetoothHidEngine(context: Context) {
                 _uiState.update {
                     it.copy(
                         hasPermissions = false,
+                        registrationStatus = "WAIT",
                         connectionState = HidConnectionState.PERMISSIONS_REQUIRED,
                         statusMessage = "Bluetooth permissions required",
+                        lastStateEvent = "NO_PERM",
                     )
                 }
                 return
@@ -575,8 +720,10 @@ class BluetoothHidEngine(context: Context) {
                         hasPermissions = true,
                         isBluetoothEnabled = false,
                         isProfileReady = false,
+                        registrationStatus = "OFF",
                         connectionState = HidConnectionState.BLUETOOTH_OFF,
                         statusMessage = "Turn on Bluetooth to connect",
+                        lastStateEvent = "BT_OFF",
                     )
                 }
                 return
@@ -600,7 +747,7 @@ class BluetoothHidEngine(context: Context) {
 
             if (hidDevice == null) {
                 acquireHidProxy()
-            } else if (!isAppRegistered) {
+            } else if (!isAppRegistered && !pendingReregister) {
                 registerHidApp()
             }
         } catch (e: Throwable) {
@@ -609,8 +756,72 @@ class BluetoothHidEngine(context: Context) {
                 it.copy(
                     connectionState = HidConnectionState.ERROR,
                     statusMessage = "Bluetooth error: ${e.message ?: "unavailable"}",
+                    lastStateEvent = "REFRESH_ERR",
                 )
             }
+        }
+    }
+
+    /**
+     * Switches between [HidProfileMode.COMPOSITE_4IN1] (Report IDs 1..4, SUBCLASS1_COMBO) and
+     * [HidProfileMode.GAMEPAD_ONLY] (no Report ID, reportId=0, SUBCLASS2_GAMEPAD).
+     * Cleanly unregisters and re-registers the active HID app when already registered.
+     */
+    @SuppressLint("MissingPermission")
+    fun setHidProfileMode(mode: HidProfileMode) {
+        if (activeProfileMode == mode) return
+        activeProfileMode = mode
+        clearLocalInputState()
+
+        val proxy = hidDevice
+        val canControlBt = BluetoothPermissions.hasConnectPermission(appContext) &&
+            _uiState.value.isBluetoothEnabled
+
+        val defaultHex = "[%02X] %s".format(
+            mode.gamepadReportId,
+            HidReportDescriptor.formatHex(ByteArray(HidReportDescriptor.GAMEPAD_REPORT_SIZE)),
+        )
+
+        if (proxy != null && isAppRegistered && canControlBt) {
+            isHostConnected = false
+            hostDevice = null
+            pendingReregister = true
+            _uiState.update {
+                it.copy(
+                    hidProfileMode = mode,
+                    isProfileReady = false,
+                    registrationStatus = "WAIT",
+                    connectedDevice = null,
+                    reportRateHz = 0,
+                    lastReportHex = defaultHex,
+                    connectionState = HidConnectionState.INITIALIZING,
+                    statusMessage = "Switching HID mode to ${mode.shortLabel}…",
+                    lastStateEvent = "UNREG_SWITCH",
+                )
+            }
+            val startedUnregister = try {
+                proxy.unregisterApp()
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error in unregisterApp() while switching HID mode", e)
+                false
+            }
+            if (!startedUnregister) {
+                pendingReregister = false
+                isAppRegistered = false
+                registerHidApp()
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                hidProfileMode = mode,
+                lastReportHex = defaultHex,
+                lastStateEvent = if (proxy == null) "MODE_${mode.shortLabel}" else it.lastStateEvent,
+            )
+        }
+        if (proxy != null && !isAppRegistered && !pendingReregister && canControlBt) {
+            registerHidApp()
         }
     }
 
@@ -852,15 +1063,21 @@ class BluetoothHidEngine(context: Context) {
     }
 
     /**
-     * Immediately resets all 4 HID Report IDs to neutral so no key, button, mouse drag,
-     * or Consumer Control action can ever remain stuck across mode switches or app pauses.
+     * Resets active inputs to neutral so no key, button, mouse drag, or Consumer Control action
+     * stays stuck across mode switches or app pauses. Avoids sending reports when disconnected,
+     * and avoids non-Gamepad reports in [HidProfileMode.GAMEPAD_ONLY] mode.
      */
     fun resetAllReports() {
         senderLock.withLock {
             discreteQueue.clear()
+            val hadGamepadActivity = pendingGamepadState != GamepadState.NEUTRAL ||
+                lastSentGamepadState != GamepadState.NEUTRAL
+            val hadMouseButtons = mouseButtons != MouseButtons.NONE
+            val hadKeys = currentKeyboardReport.any { it != 0.toByte() }
+            val hadConsumer = currentConsumerUsage != ConsumerUsage.NONE
+
             pendingGamepadState = GamepadState.NEUTRAL
             pendingGamepadVersion++
-            forceGamepadSend = true
 
             mouseButtons = MouseButtons.NONE
             pendingMouseDx = 0
@@ -871,24 +1088,43 @@ class BluetoothHidEngine(context: Context) {
             currentKeyboardReport = emptyKeyboard
             currentConsumerUsage = ConsumerUsage.NONE
 
-            discreteQueue.addLast(
-                QueuedReport(
-                    reportId = HidReportDescriptor.REPORT_ID_MOUSE,
-                    payload = HidReportDescriptor.encodeMouseReport(0, 0, 0, 0),
-                ),
-            )
-            discreteQueue.addLast(
-                QueuedReport(
-                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
-                    payload = emptyKeyboard.copyOf(),
-                ),
-            )
-            discreteQueue.addLast(
-                QueuedReport(
-                    reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
-                    payload = HidReportDescriptor.encodeConsumerReport(ConsumerUsage.NONE),
-                ),
-            )
+            if (!isHostConnected) {
+                sentGamepadVersion = pendingGamepadVersion
+                lastSentGamepadState = GamepadState.NEUTRAL
+                forceGamepadSend = false
+                return
+            }
+
+            if (hadGamepadActivity) {
+                forceGamepadSend = true
+            }
+
+            if (activeProfileMode == HidProfileMode.COMPOSITE_4IN1) {
+                if (hadMouseButtons) {
+                    discreteQueue.addLast(
+                        QueuedReport(
+                            reportId = HidReportDescriptor.REPORT_ID_MOUSE,
+                            payload = HidReportDescriptor.encodeMouseReport(0, 0, 0, 0),
+                        ),
+                    )
+                }
+                if (hadKeys) {
+                    discreteQueue.addLast(
+                        QueuedReport(
+                            reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                            payload = emptyKeyboard.copyOf(),
+                        ),
+                    )
+                }
+                if (hadConsumer) {
+                    discreteQueue.addLast(
+                        QueuedReport(
+                            reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
+                            payload = HidReportDescriptor.encodeConsumerReport(ConsumerUsage.NONE),
+                        ),
+                    )
+                }
+            }
             nextDiscreteAllowedNs = 0L
             senderCondition.signalAll()
         }
@@ -899,6 +1135,9 @@ class BluetoothHidEngine(context: Context) {
             discreteQueue.clear()
             pendingGamepadState = GamepadState.NEUTRAL
             pendingGamepadVersion++
+            sentGamepadVersion = pendingGamepadVersion
+            lastSentGamepadState = GamepadState.NEUTRAL
+            forceGamepadSend = false
             mouseButtons = MouseButtons.NONE
             pendingMouseDx = 0
             pendingMouseDy = 0
@@ -914,12 +1153,26 @@ class BluetoothHidEngine(context: Context) {
             val adapter = bluetoothAdapter ?: return
             val proxy = hidDevice
             if (!BluetoothPermissions.hasConnectPermission(appContext)) {
-                _uiState.update { it.copy(statusMessage = "Grant Bluetooth permissions first") }
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "Grant Bluetooth permissions first",
+                        lastStateEvent = "NO_PERM",
+                    )
+                }
                 return
             }
             if (proxy == null || !isAppRegistered) {
-                _uiState.update { it.copy(statusMessage = "HID profile is not ready yet") }
-                acquireHidProxy()
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "HID profile is not registered yet",
+                        lastStateEvent = "NOT_REG",
+                    )
+                }
+                if (proxy == null) {
+                    acquireHidProxy()
+                } else if (!pendingReregister) {
+                    registerHidApp()
+                }
                 return
             }
 
@@ -934,13 +1187,14 @@ class BluetoothHidEngine(context: Context) {
                         } else {
                             "Could not start pairing with ${safeDeviceName(device)}"
                         },
+                        lastStateEvent = if (started) "PAIRING" else "PAIR_FAIL",
                     )
                 }
                 return
             }
 
             val current = hostDevice
-            if (current != null && current.address != device.address) {
+            if (isHostConnected && current != null && current.address != device.address) {
                 try {
                     proxy.disconnect(current)
                 } catch (_: Throwable) {
@@ -956,6 +1210,8 @@ class BluetoothHidEngine(context: Context) {
                     } else {
                         "Connection request rejected by ${safeDeviceName(device)}"
                     },
+                    lastConnectResult = ok,
+                    lastStateEvent = if (ok) "CONNECT_TRUE" else "CONNECT_FALSE",
                 )
             }
         } catch (e: Throwable) {
@@ -964,6 +1220,8 @@ class BluetoothHidEngine(context: Context) {
                 it.copy(
                     connectionState = resolveIdleState(),
                     statusMessage = "Connect error: ${e.message ?: "Bluetooth unavailable"}",
+                    lastConnectResult = false,
+                    lastStateEvent = "CONNECT_ERR",
                 )
             }
         }
@@ -1023,12 +1281,12 @@ class BluetoothHidEngine(context: Context) {
         val adapter = bluetoothAdapter ?: return
         if (!BluetoothPermissions.hasConnectPermission(appContext)) return
         try {
-            val connectedAddr = hostDevice?.address
+            val connectedAddr = if (isHostConnected) hostDevice?.address else null
             val bonded = adapter.bondedDevices
                 .orEmpty()
                 .mapNotNull { dev ->
                     try {
-                        toDeviceInfo(dev, isConnected = dev.address == connectedAddr)
+                        toDeviceInfo(dev, isConnected = connectedAddr != null && dev.address == connectedAddr)
                     } catch (_: Throwable) {
                         null
                     }
@@ -1067,7 +1325,9 @@ class BluetoothHidEngine(context: Context) {
         }
         hidDevice = null
         hostDevice = null
+        isHostConnected = false
         isAppRegistered = false
+        pendingReregister = false
         try {
             callbackExecutor.shutdownNow()
         } catch (_: Throwable) {
@@ -1086,8 +1346,10 @@ class BluetoothHidEngine(context: Context) {
             if (!requested) {
                 _uiState.update {
                     it.copy(
+                        registrationStatus = "FAIL",
                         connectionState = HidConnectionState.ERROR,
                         statusMessage = "Device does not support Bluetooth HID Device profile",
+                        lastStateEvent = "PROXY_FAIL",
                     )
                 }
             }
@@ -1095,8 +1357,10 @@ class BluetoothHidEngine(context: Context) {
             Log.w(TAG, "Error in getProfileProxy", e)
             _uiState.update {
                 it.copy(
+                    registrationStatus = "FAIL",
                     connectionState = HidConnectionState.ERROR,
                     statusMessage = "HID profile unavailable: ${e.message ?: "error"}",
+                    lastStateEvent = "PROXY_ERR",
                 )
             }
         }
@@ -1106,9 +1370,10 @@ class BluetoothHidEngine(context: Context) {
     private fun registerHidApp() {
         val proxy = hidDevice ?: return
         if (!BluetoothPermissions.hasConnectPermission(appContext)) return
+        val mode = activeProfileMode
         try {
             val success = proxy.registerApp(
-                sdpSettings,
+                sdpSettingsFor(mode),
                 null,
                 null,
                 callbackExecutor,
@@ -1117,8 +1382,18 @@ class BluetoothHidEngine(context: Context) {
             if (!success) {
                 _uiState.update {
                     it.copy(
+                        isProfileReady = false,
+                        registrationStatus = "FAIL",
                         connectionState = HidConnectionState.ERROR,
-                        statusMessage = "Failed to register composite HID profile",
+                        statusMessage = "Failed to register ${mode.shortLabel} HID profile",
+                        lastStateEvent = "REG_CALL_FAIL",
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        registrationStatus = "WAIT",
+                        lastStateEvent = "REG_REQUESTED",
                     )
                 }
             }
@@ -1126,8 +1401,11 @@ class BluetoothHidEngine(context: Context) {
             Log.w(TAG, "Error in registerApp", e)
             _uiState.update {
                 it.copy(
+                    isProfileReady = false,
+                    registrationStatus = "FAIL",
                     connectionState = HidConnectionState.ERROR,
                     statusMessage = "HID registration error: ${e.message ?: "error"}",
+                    lastStateEvent = "REG_ERR",
                 )
             }
         }
@@ -1178,20 +1456,44 @@ class BluetoothHidEngine(context: Context) {
         while (senderRunning) {
             var reportId = 0
             var payloadToSend: ByteArray? = null
+            var modeAtSend = activeProfileMode
             var forceTelemetry = false
             var waitNs = Long.MAX_VALUE
 
             senderLock.withLock {
                 while (senderRunning) {
                     val nowNs = SystemClock.elapsedRealtimeNanos()
+                    val currentMode = activeProfileMode
+
+                    // Never send or accumulate queued reports while disconnected.
+                    if (!isHostConnected) {
+                        discreteQueue.clear()
+                        pendingMouseDx = 0
+                        pendingMouseDy = 0
+                        pendingMouseWheel = 0
+                        sentGamepadVersion = pendingGamepadVersion
+                        forceGamepadSend = false
+                        senderCondition.await()
+                        waitNs = Long.MAX_VALUE
+                        continue
+                    }
 
                     // 1. Highest priority: ordered discrete reports (Keyboard, Consumer, Mouse buttons, Reset)
                     if (discreteQueue.isNotEmpty()) {
+                        val nextItem = discreteQueue.peekFirst()
+                        if (nextItem != null &&
+                            currentMode == HidProfileMode.GAMEPAD_ONLY &&
+                            nextItem.reportId != HidReportDescriptor.REPORT_ID_NONE
+                        ) {
+                            discreteQueue.removeFirst()
+                            continue
+                        }
                         val remaining = nextDiscreteAllowedNs - nowNs
                         if (remaining <= 0L) {
                             val item = discreteQueue.removeFirst()
                             reportId = item.reportId
                             payloadToSend = item.payload
+                            modeAtSend = currentMode
                             nextDiscreteAllowedNs = nowNs + (item.minDelayAfterMs * 1_000_000L)
                             forceTelemetry = true
                             break
@@ -1200,7 +1502,7 @@ class BluetoothHidEngine(context: Context) {
                         }
                     }
 
-                    // 2. Pending Gamepad report (Report ID 1)
+                    // 2. Pending Gamepad report (Report ID 1 in Composite, Report ID 0 in Gamepad-Only)
                     if (pendingGamepadVersion != sentGamepadVersion || forceGamepadSend) {
                         val candidate = pendingGamepadState
                         val isEdge = forceGamepadSend || candidate.hasImmediateEdgeFrom(lastSentGamepadState)
@@ -1219,37 +1521,45 @@ class BluetoothHidEngine(context: Context) {
                             lastGamepadSendNs = nowNs
                             forceTelemetry = forceGamepadSend
                             forceGamepadSend = false
-                            reportId = HidReportDescriptor.REPORT_ID_GAMEPAD
+                            reportId = currentMode.gamepadReportId
                             payloadToSend = gamepadBuffer
+                            modeAtSend = currentMode
                             break
                         } else {
                             waitNs = minOf(waitNs, remaining)
                         }
                     }
 
-                    // 3. Accumulated Mouse movement / scroll deltas (Report ID 2)
+                    // 3. Accumulated Mouse movement / scroll deltas (Report ID 2, Composite mode only)
                     if (pendingMouseDx != 0 || pendingMouseDy != 0 || pendingMouseWheel != 0) {
-                        val remaining = MIN_ANALOG_INTERVAL_NS - (nowNs - lastMouseMoveSendNs)
-                        if (remaining <= 0L) {
-                            val dx = pendingMouseDx.coerceIn(-127, 127)
-                            val dy = pendingMouseDy.coerceIn(-127, 127)
-                            val wheel = pendingMouseWheel.coerceIn(-127, 127)
-                            pendingMouseDx -= dx
-                            pendingMouseDy -= dy
-                            pendingMouseWheel -= wheel
-                            lastMouseMoveSendNs = nowNs
-                            HidReportDescriptor.encodeMouseReport(
-                                buttonsMask = mouseButtons,
-                                dx = dx,
-                                dy = dy,
-                                wheel = wheel,
-                                out = mouseBuffer,
-                            )
-                            reportId = HidReportDescriptor.REPORT_ID_MOUSE
-                            payloadToSend = mouseBuffer
-                            break
+                        if (currentMode == HidProfileMode.GAMEPAD_ONLY) {
+                            pendingMouseDx = 0
+                            pendingMouseDy = 0
+                            pendingMouseWheel = 0
                         } else {
-                            waitNs = minOf(waitNs, remaining)
+                            val remaining = MIN_ANALOG_INTERVAL_NS - (nowNs - lastMouseMoveSendNs)
+                            if (remaining <= 0L) {
+                                val dx = pendingMouseDx.coerceIn(-127, 127)
+                                val dy = pendingMouseDy.coerceIn(-127, 127)
+                                val wheel = pendingMouseWheel.coerceIn(-127, 127)
+                                pendingMouseDx -= dx
+                                pendingMouseDy -= dy
+                                pendingMouseWheel -= wheel
+                                lastMouseMoveSendNs = nowNs
+                                HidReportDescriptor.encodeMouseReport(
+                                    buttonsMask = mouseButtons,
+                                    dx = dx,
+                                    dy = dy,
+                                    wheel = wheel,
+                                    out = mouseBuffer,
+                                )
+                                reportId = HidReportDescriptor.REPORT_ID_MOUSE
+                                payloadToSend = mouseBuffer
+                                modeAtSend = currentMode
+                                break
+                            } else {
+                                waitNs = minOf(waitNs, remaining)
+                            }
                         }
                     }
 
@@ -1267,14 +1577,26 @@ class BluetoothHidEngine(context: Context) {
 
             val proxy = hidDevice
             val host = hostDevice
-            val isGamepad = reportId == HidReportDescriptor.REPORT_ID_GAMEPAD
+            val expectedSize = HidReportDescriptor.expectedPayloadSize(modeAtSend, reportId)
+            val isGamepad = reportId == modeAtSend.gamepadReportId
             val allowedByTransport = if (isGamepad) transportEnabled else true
-            val shouldSend = allowedByTransport && isAppRegistered && proxy != null && host != null
+            val connectedNow = isHostConnected && host != null && isDeviceProfileConnected(host)
+            val shouldSend = expectedSize != null &&
+                payload.size == expectedSize &&
+                allowedByTransport &&
+                isAppRegistered &&
+                proxy != null &&
+                host != null &&
+                connectedNow
             var delivered = false
 
             if (shouldSend && BluetoothPermissions.hasConnectPermission(appContext)) {
                 try {
+                    // Android prepends reportId when reportId > 0; payload NEVER contains reportId.
                     delivered = proxy.sendReport(host, reportId, payload)
+                    if (!delivered) {
+                        Log.w(TAG, "sendReport returned false: mode=${modeAtSend.shortLabel}, id=$reportId, len=${payload.size}")
+                    }
                 } catch (e: Throwable) {
                     Log.w(TAG, "Error in sendReport(id=$reportId)", e)
                 }
@@ -1283,29 +1605,40 @@ class BluetoothHidEngine(context: Context) {
             if (delivered) {
                 totalReportsSent++
                 windowReportsSent++
+                val nowNs = SystemClock.elapsedRealtimeNanos()
+                val elapsedSinceUpdate = nowNs - lastTelemetryUpdateNs
+                if (forceTelemetry && elapsedSinceUpdate >= MIN_DISCRETE_UI_UPDATE_NS ||
+                    (nowNs - windowStartNs) >= RATE_WINDOW_NS
+                ) {
+                    val windowElapsed = (nowNs - windowStartNs).coerceAtLeast(1L)
+                    val hz = ((windowReportsSent * 1_000_000_000L) / windowElapsed).toInt()
+                    if ((nowNs - windowStartNs) >= RATE_WINDOW_NS) {
+                        windowReportsSent = 0
+                        windowStartNs = nowNs
+                    }
+                    lastTelemetryUpdateNs = nowNs
+                    val hex = "[%02X] %s".format(reportId, HidReportDescriptor.formatHex(payload))
+                    _uiState.update {
+                        it.copy(
+                            reportsSent = totalReportsSent,
+                            reportRateHz = hz,
+                            lastReportHex = hex,
+                        )
+                    }
+                }
             }
+        }
+    }
 
-            val nowNs = SystemClock.elapsedRealtimeNanos()
-            val elapsedSinceUpdate = nowNs - lastTelemetryUpdateNs
-            if (forceTelemetry && elapsedSinceUpdate >= MIN_DISCRETE_UI_UPDATE_NS ||
-                (nowNs - windowStartNs) >= RATE_WINDOW_NS
-            ) {
-                val windowElapsed = (nowNs - windowStartNs).coerceAtLeast(1L)
-                val hz = ((windowReportsSent * 1_000_000_000L) / windowElapsed).toInt()
-                if ((nowNs - windowStartNs) >= RATE_WINDOW_NS) {
-                    windowReportsSent = 0
-                    windowStartNs = nowNs
-                }
-                lastTelemetryUpdateNs = nowNs
-                val hex = "[%02X] %s".format(reportId, HidReportDescriptor.formatHex(payload))
-                _uiState.update {
-                    it.copy(
-                        reportsSent = totalReportsSent,
-                        reportRateHz = hz,
-                        lastReportHex = hex,
-                    )
-                }
-            }
+    @SuppressLint("MissingPermission")
+    private fun isDeviceProfileConnected(device: BluetoothDevice?): Boolean {
+        if (device == null) return false
+        val proxy = hidDevice ?: return false
+        if (!BluetoothPermissions.hasConnectPermission(appContext)) return false
+        return try {
+            proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } catch (_: Throwable) {
+            false
         }
     }
 

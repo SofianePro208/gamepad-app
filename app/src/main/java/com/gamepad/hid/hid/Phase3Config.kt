@@ -30,6 +30,17 @@ enum class AppLanguage(val tag: String) {
     }
 }
 
+enum class HidProfileMode(val shortLabel: String, val gamepadReportId: Int) {
+    COMPOSITE_4IN1("4in1", HidReportDescriptor.REPORT_ID_GAMEPAD),
+    GAMEPAD_ONLY("Gamepad", HidReportDescriptor.REPORT_ID_NONE),
+    ;
+
+    companion object {
+        fun fromName(name: String?): HidProfileMode =
+            entries.find { it.name == name } ?: COMPOSITE_4IN1
+    }
+}
+
 object EdgeMistouchGuard {
     const val MIN_MARGIN_DP = 0
     const val MAX_MARGIN_DP = 36

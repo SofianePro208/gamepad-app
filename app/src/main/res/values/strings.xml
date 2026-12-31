@@ -52,6 +52,11 @@
     <string name="bt_auto_reconnect">Auto-reconnect last device</string>
     <string name="bt_auto_reconnect_sub">Connects automatically on launch when Bluetooth is ready</string>
     <string name="bt_reports_stats">%1$d Hz • %2$d reports sent</string>
+    <string name="hid_profile_mode_title">HID Profile Mode</string>
+    <string name="hid_profile_composite">Composite (4-in-1)</string>
+    <string name="hid_profile_gamepad_only">Gamepad Only (TV Safe)</string>
+    <string name="hid_profile_hint_composite">Report IDs 1–4 • SUBCLASS1_COMBO (Gamepad, Remote, Mouse, Keyboard)</string>
+    <string name="hid_profile_hint_gamepad_only">Report ID 0 • SUBCLASS2_GAMEPAD (Best for Google TV / Android TV)</string>
 
     <!-- UDP Section -->
     <string name="udp_section_title">WI-FI XINPUT (PC UDP)</string>

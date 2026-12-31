@@ -8,6 +8,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +77,7 @@ import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadMacro
 import com.gamepad.hid.hid.GyroStickMode
+import com.gamepad.hid.hid.HidProfileMode
 import com.gamepad.hid.hid.OledTimeout
 import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.network.UdpUiState
@@ -116,6 +118,7 @@ fun ConnectionDrawerOverlay(
     onDisconnectHost: () -> Unit,
     onRefreshBonded: () -> Unit,
     onAutoReconnectChange: (Boolean) -> Unit,
+    onHidProfileModeChange: (HidProfileMode) -> Unit,
     onWakeWolTarget: (WolTarget) -> Unit,
     onAddWolTarget: (WolTarget) -> Unit,
     onDeleteWolTarget: (String) -> Unit,
@@ -224,6 +227,8 @@ fun ConnectionDrawerOverlay(
                     if (settings.connectionMode != ConnectionMode.UDP) {
                         BluetoothSection(
                             btState = btState,
+                            selectedHidProfileMode = settings.hidProfileMode,
+                            onHidProfileModeChange = onHidProfileModeChange,
                             autoReconnectEnabled = settings.autoReconnectLastDevice,
                             onAutoReconnectChange = onAutoReconnectChange,
                             onRequestPermissions = onRequestPermissions,
@@ -460,6 +465,8 @@ private fun ModeSelectorSection(
 @Composable
 private fun BluetoothSection(
     btState: BluetoothUiState,
+    selectedHidProfileMode: HidProfileMode,
+    onHidProfileModeChange: (HidProfileMode) -> Unit,
     autoReconnectEnabled: Boolean,
     onAutoReconnectChange: (Boolean) -> Unit,
     onRequestPermissions: () -> Unit,
@@ -478,12 +485,94 @@ private fun BluetoothSection(
             color = OledColors.TextSecondary,
             fontSize = 12.sp,
         )
+        // 1-line live diagnostic bar for Google TV / Android TV troubleshooting
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(OledColors.Black)
+                .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(6.dp))
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+        ) {
+            Text(
+                text = btState.diagnosticLine(),
+                color = when (btState.registrationStatus) {
+                    "OK" -> OledColors.StatusConnected
+                    "FAIL" -> OledColors.StatusError
+                    else -> OledColors.StatusWaiting
+                },
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
         if (btState.connectedDevice != null || btState.reportsSent > 0) {
             Text(
                 text = appStr(R.string.bt_reports_stats, btState.reportRateHz, btState.reportsSent),
                 color = OledColors.StatusConnected,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = appStr(R.string.hid_profile_mode_title),
+                color = OledColors.TextSecondary,
+                fontSize = 10.sp,
+                letterSpacing = 0.6.sp,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(OledColors.Black)
+                    .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(8.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                HidProfileMode.entries.forEach { mode ->
+                    val isSelected = mode == selectedHidProfileMode
+                    val labelRes = when (mode) {
+                        HidProfileMode.COMPOSITE_4IN1 -> R.string.hid_profile_composite
+                        HidProfileMode.GAMEPAD_ONLY -> R.string.hid_profile_gamepad_only
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSelected) OledColors.FillPressed else Color.Transparent)
+                            .border(
+                                width = if (isSelected) 1.dp else 0.dp,
+                                color = if (isSelected) OledColors.Outline else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .clickable { onHidProfileModeChange(mode) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = appStr(labelRes),
+                            color = if (isSelected) OledColors.White else OledColors.TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = appStr(
+                    when (selectedHidProfileMode) {
+                        HidProfileMode.COMPOSITE_4IN1 -> R.string.hid_profile_hint_composite
+                        HidProfileMode.GAMEPAD_ONLY -> R.string.hid_profile_hint_gamepad_only
+                    },
+                ),
+                color = OledColors.TextSecondary,
+                fontSize = 10.sp,
             )
         }
 

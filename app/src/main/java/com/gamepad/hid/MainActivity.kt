@@ -895,6 +895,7 @@ private fun GamepadAppContent(
             onDisconnectHost = viewModel::disconnectHost,
             onRefreshBonded = viewModel.bluetoothEngine::refreshBondedDevices,
             onAutoReconnectChange = viewModel::setAutoReconnectLastDevice,
+            onHidProfileModeChange = viewModel::setHidProfileMode,
             onWakeWolTarget = { target ->
                 viewModel.sendWolPacket(target) { ok, err ->
                     try {

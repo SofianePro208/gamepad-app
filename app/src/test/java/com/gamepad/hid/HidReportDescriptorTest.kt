@@ -1,5 +1,6 @@
 package com.gamepad.hid
 
+import com.gamepad.hid.bluetooth.BluetoothUiState
 import com.gamepad.hid.hid.ButtonMappingProfile
 import com.gamepad.hid.hid.ConsumerUsage
 import com.gamepad.hid.hid.DpadDirection
@@ -7,6 +8,7 @@ import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadState
 import com.gamepad.hid.hid.HidKeycodes
 import com.gamepad.hid.hid.HidModifiers
+import com.gamepad.hid.hid.HidProfileMode
 import com.gamepad.hid.hid.HidReportDescriptor
 import com.gamepad.hid.hid.MouseButtons
 import com.gamepad.hid.hid.UsQwertyMap
@@ -14,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -276,5 +279,108 @@ class HidReportDescriptorTest {
         assertTrue(neutral.hasImmediateEdgeFrom(btnPressed))
         assertFalse(stickMovedMore.hasImmediateEdgeFrom(stickMoved))
         assertTrue(neutral.hasImmediateEdgeFrom(stickMoved))
+    }
+
+    @Test
+    fun gamepadOnlyDescriptor_hasNoReportIdBalancedCollectionsAndNineBytePayload() {
+        val desc = HidReportDescriptor.GAMEPAD_ONLY_DESCRIPTOR
+        var i = 0
+        var depth = 0
+        var reportSize = 0
+        var reportCount = 0
+        var totalBits = 0
+        var reportIdItems = 0
+        var physicalMax = 0
+        var unit = 0
+
+        while (i < desc.size) {
+            val prefix = desc[i].toInt() and 0xFF
+            val sizeCode = prefix and 0x03
+            val dataLen = if (sizeCode == 3) 4 else sizeCode
+            val tag = prefix and 0xFC
+            assertTrue("Descriptor truncated at index $i", i + 1 + dataLen <= desc.size)
+
+            var value = 0
+            for (b in 0 until dataLen) {
+                value = value or ((desc[i + 1 + b].toInt() and 0xFF) shl (8 * b))
+            }
+
+            when (tag) {
+                0xA0 -> depth++
+                0xC0 -> depth--
+                0x84 -> reportIdItems++
+                0x74 -> reportSize = value
+                0x94 -> reportCount = value
+                0x44 -> physicalMax = value
+                0x64 -> unit = value
+                0x80 -> {
+                    val bits = reportSize * reportCount
+                    totalBits += bits
+                    if (bits == 32) {
+                        assertEquals("Unit must be reset before analog axes", 0, unit)
+                        assertEquals("Physical max must be reset before analog axes", 0, physicalMax)
+                    }
+                }
+            }
+            i += 1 + dataLen
+        }
+
+        assertEquals("Unbalanced HID collections", 0, depth)
+        assertEquals("GAMEPAD_ONLY_DESCRIPTOR must NOT contain any REPORT_ID item", 0, reportIdItems)
+        assertEquals(HidReportDescriptor.GAMEPAD_REPORT_SIZE * 8, totalBits)
+    }
+
+    @Test
+    fun expectedPayloadSize_andEncodersExcludeReportIdByteInBothModes() {
+        // Composite (4-in-1): Report IDs 1..4
+        assertEquals(9, HidReportDescriptor.expectedPayloadSize(HidProfileMode.COMPOSITE_4IN1, HidReportDescriptor.REPORT_ID_GAMEPAD))
+        assertEquals(4, HidReportDescriptor.expectedPayloadSize(HidProfileMode.COMPOSITE_4IN1, HidReportDescriptor.REPORT_ID_MOUSE))
+        assertEquals(8, HidReportDescriptor.expectedPayloadSize(HidProfileMode.COMPOSITE_4IN1, HidReportDescriptor.REPORT_ID_KEYBOARD))
+        assertEquals(2, HidReportDescriptor.expectedPayloadSize(HidProfileMode.COMPOSITE_4IN1, HidReportDescriptor.REPORT_ID_CONSUMER))
+        assertNull(HidReportDescriptor.expectedPayloadSize(HidProfileMode.COMPOSITE_4IN1, HidReportDescriptor.REPORT_ID_NONE))
+        assertNull(HidReportDescriptor.expectedPayloadSize(HidProfileMode.COMPOSITE_4IN1, 9))
+
+        // Gamepad Only (Google TV Safe): strictly Report ID 0, 9-byte payload
+        assertEquals(9, HidReportDescriptor.expectedPayloadSize(HidProfileMode.GAMEPAD_ONLY, HidReportDescriptor.REPORT_ID_NONE))
+        assertNull(HidReportDescriptor.expectedPayloadSize(HidProfileMode.GAMEPAD_ONLY, HidReportDescriptor.REPORT_ID_GAMEPAD))
+        assertNull(HidReportDescriptor.expectedPayloadSize(HidProfileMode.GAMEPAD_ONLY, HidReportDescriptor.REPORT_ID_MOUSE))
+        assertNull(HidReportDescriptor.expectedPayloadSize(HidProfileMode.GAMEPAD_ONLY, HidReportDescriptor.REPORT_ID_KEYBOARD))
+        assertNull(HidReportDescriptor.expectedPayloadSize(HidProfileMode.GAMEPAD_ONLY, HidReportDescriptor.REPORT_ID_CONSUMER))
+
+        // Verify neutral encoded payloads are exact byte lengths and NEVER prepend Report ID bytes.
+        val gp = HidReportDescriptor.encodeInputReport(GamepadState.NEUTRAL)
+        assertEquals(9, gp.size)
+        assertArrayEquals(byteArrayOf(0, 0, 8, 0, 0, 0, 0, 0, 0), gp)
+
+        val mouse = HidReportDescriptor.encodeMouseReport(0, 0, 0, 0)
+        assertEquals(4, mouse.size)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0), mouse)
+
+        val kb = HidReportDescriptor.encodeKeyboardReport(0, ByteArray(0))
+        assertEquals(8, kb.size)
+        assertArrayEquals(ByteArray(8), kb)
+
+        val consumer = HidReportDescriptor.encodeConsumerReport(ConsumerUsage.NONE)
+        assertEquals(2, consumer.size)
+        assertArrayEquals(byteArrayOf(0, 0), consumer)
+    }
+
+    @Test
+    fun diagnosticLine_formatsAllRequiredFields() {
+        val initial = BluetoothUiState()
+        assertEquals(
+            "Reg: WAIT | Mode: 4in1 | connect(): — | LastState: INIT",
+            initial.diagnosticLine(),
+        )
+        val connected = BluetoothUiState(
+            hidProfileMode = HidProfileMode.GAMEPAD_ONLY,
+            registrationStatus = "OK",
+            lastConnectResult = true,
+            lastStateEvent = "CONNECTED",
+        )
+        assertEquals(
+            "Reg: OK | Mode: Gamepad | connect(): true | LastState: CONNECTED",
+            connected.diagnosticLine(),
+        )
     }
 }

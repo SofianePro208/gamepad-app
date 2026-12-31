@@ -52,6 +52,11 @@
     <string name="bt_auto_reconnect">إعادة الاتصال التلقائي</string>
     <string name="bt_auto_reconnect_sub">الاتصال بآخر جهاز تلقائيًا عند فتح التطبيق</string>
     <string name="bt_reports_stats">%1$d Hz • تم إرسال %2$d تقرير</string>
+    <string name="hid_profile_mode_title">وضع ملف HID</string>
+    <string name="hid_profile_composite">موحّد (4 في 1)</string>
+    <string name="hid_profile_gamepad_only">يد تحكم فقط (آمن للتلفاز)</string>
+    <string name="hid_profile_hint_composite">المعرّفات 1–4 • SUBCLASS1_COMBO (يد تحكم، ريموت، ماوس، كيبورد)</string>
+    <string name="hid_profile_hint_gamepad_only">بدون معرّف (0) • SUBCLASS2_GAMEPAD (الأنسب لـ Google TV)</string>
 
     <!-- UDP Section -->
     <string name="udp_section_title">واي فاي XINPUT (كمبيوتر UDP)</string>
