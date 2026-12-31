@@ -17,12 +17,17 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.gamepad.hid.hid.ButtonMappingProfile
+import com.gamepad.hid.hid.ConsumerUsage
 import com.gamepad.hid.hid.GamepadState
+import com.gamepad.hid.hid.HidModifiers
 import com.gamepad.hid.hid.HidReportDescriptor
+import com.gamepad.hid.hid.MouseButtons
+import com.gamepad.hid.hid.UsQwertyMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -59,16 +64,26 @@ data class BluetoothUiState(
     val statusMessage: String = "Initializing Bluetooth HID…",
     val reportsSent: Long = 0L,
     val reportRateHz: Int = 0,
-    val lastReportHex: String = "00 00 08 00 00 00 00 00 00",
+    val lastReportHex: String = "[01] 00 00 08 00 00 00 00 00 00",
+)
+
+private data class QueuedReport(
+    val reportId: Int,
+    val payload: ByteArray,
+    val minDelayAfterMs: Long = 0L,
 )
 
 /**
- * Manages the Android [BluetoothHidDevice] profile, SDP gamepad registration, device pairing/bonding,
- * and a dedicated low-latency report sender thread.
+ * Manages a single persistent Android [BluetoothHidDevice] composite connection exposing
+ * 4 Report IDs simultaneously without reconnecting:
+ *   - Report ID 1: Gamepad (9 bytes)
+ *   - Report ID 2: Mouse / Trackpad (4 bytes)
+ *   - Report ID 3: Standard Boot-Compatible Keyboard (8 bytes)
+ *   - Report ID 4: Consumer Control / TV Remote & Media (2 bytes)
  *
- * Edge changes (button press/release, D-pad change, stick snap to center) wake the sender thread
- * immediately with zero throttling. Continuous analog motion is paced at 125 Hz (8 ms interval)
- * so the Bluetooth L2CAP queue stays unsaturated while exceeding 60 Hz+ polling comfortably.
+ * Discrete Keyboard, Consumer, and Mouse button transitions are serialized via a FIFO queue
+ * so rapid typing and taps never drop or reorder. Continuous Gamepad sticks and Mouse deltas
+ * coalesce at up to 125 Hz (8 ms pacing) with immediate edge bypass for buttons and releases.
  */
 class BluetoothHidEngine(context: Context) {
     private val appContext = context.applicationContext
@@ -124,30 +139,47 @@ class BluetoothHidEngine(context: Context) {
     @Volatile
     private var transportEnabled: Boolean = true
 
-    // Lock-free-style condition signaling for the dedicated HID sender thread.
     private val senderLock = ReentrantLock()
     private val senderCondition = senderLock.newCondition()
 
     @Volatile
     private var senderRunning = false
     private var senderThread: Thread? = null
-    private var pendingState: GamepadState = GamepadState.NEUTRAL
-    private var pendingVersion: Long = 0L
-    private var sentVersion: Long = 0L
-    private var lastSentState: GamepadState = GamepadState.NEUTRAL
-    private var lastSentTimeNs: Long = 0L
-    private var forceSendOnce: Boolean = false
 
-    // Rolling rate telemetry (updated at most every 500ms).
+    // Report ID 1: Gamepad state
+    private var pendingGamepadState: GamepadState = GamepadState.NEUTRAL
+    private var pendingGamepadVersion: Long = 0L
+    private var sentGamepadVersion: Long = 0L
+    private var lastSentGamepadState: GamepadState = GamepadState.NEUTRAL
+    private var lastGamepadSendNs: Long = 0L
+    private var forceGamepadSend: Boolean = false
+
+    // Report ID 2: Mouse accumulators & held buttons
+    private var mouseButtons: Int = MouseButtons.NONE
+    private var pendingMouseDx: Int = 0
+    private var pendingMouseDy: Int = 0
+    private var pendingMouseWheel: Int = 0
+    private var lastMouseMoveSendNs: Long = 0L
+
+    // Report ID 3 & 4 snapshots for onGetReport / resetAllReports
+    private var currentKeyboardReport: ByteArray = ByteArray(HidReportDescriptor.KEYBOARD_REPORT_SIZE)
+    private var currentConsumerUsage: Int = ConsumerUsage.NONE
+
+    // Ordered FIFO queue for discrete Keyboard, Consumer, Mouse button, and Reset reports
+    private val discreteQueue = ArrayDeque<QueuedReport>()
+    private var nextDiscreteAllowedNs: Long = 0L
+
+    // Rolling rate telemetry
     private var totalReportsSent: Long = 0L
     private var windowReportsSent: Int = 0
     private var windowStartNs: Long = 0L
+    private var lastTelemetryUpdateNs: Long = 0L
 
     private val sdpSettings = BluetoothHidDeviceAppSdpSettings(
-        "Wireless HID Gamepad",
-        "Bluetooth HID Gamepad Controller",
-        "Android HID Gamepad",
-        BluetoothHidDevice.SUBCLASS2_GAMEPAD,
+        "Wireless HID Controller",
+        "4-in-1 Composite HID (Gamepad, Remote, Mouse, Keyboard)",
+        "Android HID Controller",
+        BluetoothHidDevice.SUBCLASS1_COMBO,
         HidReportDescriptor.DESCRIPTOR,
     )
 
@@ -185,7 +217,7 @@ class BluetoothHidEngine(context: Context) {
                     )
                 }
                 refreshBondedDevices()
-                requestImmediateSend()
+                requestImmediateGamepadSend()
             } else {
                 _uiState.update {
                     it.copy(
@@ -212,7 +244,7 @@ class BluetoothHidEngine(context: Context) {
                         )
                     }
                     refreshBondedDevices()
-                    requestImmediateSend()
+                    resetAllReports()
                 }
 
                 BluetoothProfile.STATE_CONNECTING -> {
@@ -227,17 +259,14 @@ class BluetoothHidEngine(context: Context) {
 
                 BluetoothProfile.STATE_DISCONNECTING -> {
                     val name = safeDeviceName(device)
-                    _uiState.update {
-                        it.copy(
-                            statusMessage = "Disconnecting from $name…",
-                        )
-                    }
+                    _uiState.update { it.copy(statusMessage = "Disconnecting from $name…") }
                 }
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (hostDevice?.address == device?.address) {
                         hostDevice = null
                     }
+                    clearLocalInputState()
                     _uiState.update {
                         it.copy(
                             connectedDevice = null,
@@ -257,19 +286,35 @@ class BluetoothHidEngine(context: Context) {
 
         override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
             val proxy = hidDevice ?: return
-            if (device == null) return
-            if (!BluetoothPermissions.hasConnectPermission(appContext)) return
+            if (device == null || !BluetoothPermissions.hasConnectPermission(appContext)) return
             try {
-                if (type == BluetoothHidDevice.REPORT_TYPE_INPUT &&
-                    id.toInt() == HidReportDescriptor.REPORT_ID
-                ) {
-                    val snapshot = senderLock.withLock { pendingState }
-                    val payload = HidReportDescriptor.encodeInputReport(
-                        state = snapshot,
-                        mappingProfile = mappingProfile,
-                        analogTriggersEnabled = analogTriggersEnabled,
-                        deadzone = deadzone,
-                    )
+                if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
+                    proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                    return
+                }
+                val payload: ByteArray? = senderLock.withLock {
+                    when (id.toInt() and 0xFF) {
+                        HidReportDescriptor.REPORT_ID_GAMEPAD ->
+                            HidReportDescriptor.encodeInputReport(
+                                state = pendingGamepadState,
+                                mappingProfile = mappingProfile,
+                                analogTriggersEnabled = analogTriggersEnabled,
+                                deadzone = deadzone,
+                            )
+
+                        HidReportDescriptor.REPORT_ID_MOUSE ->
+                            HidReportDescriptor.encodeMouseReport(mouseButtons, 0, 0, 0)
+
+                        HidReportDescriptor.REPORT_ID_KEYBOARD ->
+                            currentKeyboardReport.copyOf()
+
+                        HidReportDescriptor.REPORT_ID_CONSUMER ->
+                            HidReportDescriptor.encodeConsumerReport(currentConsumerUsage)
+
+                        else -> null
+                    }
+                }
+                if (payload != null) {
                     proxy.replyReport(device, type, id, payload)
                 } else {
                     proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
@@ -298,6 +343,7 @@ class BluetoothHidEngine(context: Context) {
             if (hostDevice?.address == device?.address) {
                 hostDevice = null
             }
+            clearLocalInputState()
             _uiState.update {
                 it.copy(
                     connectedDevice = null,
@@ -356,6 +402,7 @@ class BluetoothHidEngine(context: Context) {
                             hostDevice = null
                             isAppRegistered = false
                             hidDevice = null
+                            clearLocalInputState()
                             _uiState.update {
                                 it.copy(
                                     isBluetoothEnabled = false,
@@ -407,9 +454,7 @@ class BluetoothHidEngine(context: Context) {
                     val device = extractBluetoothDevice(intent) ?: return
                     if (!BluetoothPermissions.hasConnectPermission(appContext)) return
                     val info = toDeviceInfo(device, isConnected = hostDevice?.address == device.address)
-                    if (info.isBonded) return
-                    // Filter out devices with no meaningful name unless already listed.
-                    if (info.name == device.address) return
+                    if (info.isBonded || info.name == device.address) return
                     _uiState.update { state ->
                         if (state.discoveredDevices.any { it.address == info.address }) {
                             state
@@ -479,7 +524,7 @@ class BluetoothHidEngine(context: Context) {
 
         val enabled = try {
             adapter.isEnabled
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             false
         }
 
@@ -498,7 +543,7 @@ class BluetoothHidEngine(context: Context) {
 
         val discoverable = try {
             adapter.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             false
         }
 
@@ -533,15 +578,277 @@ class BluetoothHidEngine(context: Context) {
         this.deadzone = deadzone
         this.transportEnabled = transportEnabled
         if (changed) {
-            requestImmediateSend()
+            requestImmediateGamepadSend()
         }
     }
 
+    // =========================================================================
+    // Report ID 1: Gamepad
+    // =========================================================================
     fun updateState(state: GamepadState) {
         senderLock.withLock {
-            pendingState = state
-            pendingVersion++
+            pendingGamepadState = state
+            pendingGamepadVersion++
             senderCondition.signalAll()
+        }
+    }
+
+    // =========================================================================
+    // Report ID 2: Mouse / Trackpad
+    // =========================================================================
+    fun setMouseButtons(newMask: Int) {
+        val clamped = newMask and 0x07
+        senderLock.withLock {
+            if (clamped == mouseButtons) return
+            mouseButtons = clamped
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_MOUSE,
+                    payload = HidReportDescriptor.encodeMouseReport(clamped, 0, 0, 0),
+                    minDelayAfterMs = 2L,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    fun moveMouse(dx: Int, dy: Int, wheel: Int = 0) {
+        if (dx == 0 && dy == 0 && wheel == 0) return
+        senderLock.withLock {
+            pendingMouseDx = (pendingMouseDx + dx).coerceIn(-1000, 1000)
+            pendingMouseDy = (pendingMouseDy + dy).coerceIn(-1000, 1000)
+            pendingMouseWheel = (pendingMouseWheel + wheel).coerceIn(-200, 200)
+            senderCondition.signalAll()
+        }
+    }
+
+    fun sendMouseClick(buttonMask: Int) {
+        val mask = buttonMask and 0x07
+        if (mask == 0) return
+        senderLock.withLock {
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_MOUSE,
+                    payload = HidReportDescriptor.encodeMouseReport(mouseButtons or mask, 0, 0, 0),
+                    minDelayAfterMs = KEY_HOLD_MS,
+                ),
+            )
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_MOUSE,
+                    payload = HidReportDescriptor.encodeMouseReport(mouseButtons, 0, 0, 0),
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    // =========================================================================
+    // Report ID 3: Standard Boot-Compatible Keyboard
+    // =========================================================================
+    fun sendKeyReport(modifiers: Int = HidModifiers.NONE, keycodes: ByteArray = ByteArray(0)) {
+        val payload = HidReportDescriptor.encodeKeyboardReport(modifiers, keycodes)
+        senderLock.withLock {
+            currentKeyboardReport = payload.copyOf()
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                    payload = payload,
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    fun sendKeyTap(modifiers: Int = HidModifiers.NONE, keycode: Byte) {
+        val down = HidReportDescriptor.encodeKeyboardReport(modifiers, byteArrayOf(keycode))
+        val up = HidReportDescriptor.encodeKeyboardReport(HidModifiers.NONE, ByteArray(0))
+        senderLock.withLock {
+            currentKeyboardReport = up.copyOf()
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                    payload = down,
+                    minDelayAfterMs = KEY_HOLD_MS,
+                ),
+            )
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                    payload = up,
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    fun sendModifierTap(modifiers: Int) {
+        if (modifiers == 0) return
+        val down = HidReportDescriptor.encodeKeyboardReport(modifiers, ByteArray(0))
+        val up = HidReportDescriptor.encodeKeyboardReport(HidModifiers.NONE, ByteArray(0))
+        senderLock.withLock {
+            currentKeyboardReport = up.copyOf()
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                    payload = down,
+                    minDelayAfterMs = KEY_HOLD_MS,
+                ),
+            )
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                    payload = up,
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    fun sendText(text: String) {
+        if (text.isEmpty()) return
+        val up = HidReportDescriptor.encodeKeyboardReport(HidModifiers.NONE, ByteArray(0))
+        senderLock.withLock {
+            for (ch in text) {
+                val chord = UsQwertyMap.mapChar(ch) ?: continue
+                val down = HidReportDescriptor.encodeKeyboardReport(
+                    modifiers = chord.modifiers,
+                    keycodes = byteArrayOf(chord.keycode),
+                )
+                discreteQueue.addLast(
+                    QueuedReport(
+                        reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                        payload = down,
+                        minDelayAfterMs = STREAM_KEY_HOLD_MS,
+                    ),
+                )
+                discreteQueue.addLast(
+                    QueuedReport(
+                        reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                        payload = up.copyOf(),
+                        minDelayAfterMs = STREAM_KEY_GAP_MS,
+                    ),
+                )
+            }
+            currentKeyboardReport = up.copyOf()
+            senderCondition.signalAll()
+        }
+    }
+
+    // =========================================================================
+    // Report ID 4: Consumer Control (TV Remote & Media)
+    // =========================================================================
+    fun sendConsumerPress(usage: Int) {
+        val payload = HidReportDescriptor.encodeConsumerReport(usage)
+        senderLock.withLock {
+            currentConsumerUsage = usage
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
+                    payload = payload,
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    fun sendConsumerRelease() {
+        val payload = HidReportDescriptor.encodeConsumerReport(ConsumerUsage.NONE)
+        senderLock.withLock {
+            currentConsumerUsage = ConsumerUsage.NONE
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
+                    payload = payload,
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    fun sendConsumerTap(usage: Int) {
+        val down = HidReportDescriptor.encodeConsumerReport(usage)
+        val up = HidReportDescriptor.encodeConsumerReport(ConsumerUsage.NONE)
+        senderLock.withLock {
+            currentConsumerUsage = ConsumerUsage.NONE
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
+                    payload = down,
+                    minDelayAfterMs = KEY_HOLD_MS,
+                ),
+            )
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
+                    payload = up,
+                    minDelayAfterMs = KEY_GAP_MS,
+                ),
+            )
+            senderCondition.signalAll()
+        }
+    }
+
+    /**
+     * Immediately resets all 4 HID Report IDs to neutral so no key, button, mouse drag,
+     * or Consumer Control action can ever remain stuck across mode switches or app pauses.
+     */
+    fun resetAllReports() {
+        senderLock.withLock {
+            discreteQueue.clear()
+            pendingGamepadState = GamepadState.NEUTRAL
+            pendingGamepadVersion++
+            forceGamepadSend = true
+
+            mouseButtons = MouseButtons.NONE
+            pendingMouseDx = 0
+            pendingMouseDy = 0
+            pendingMouseWheel = 0
+
+            val emptyKeyboard = ByteArray(HidReportDescriptor.KEYBOARD_REPORT_SIZE)
+            currentKeyboardReport = emptyKeyboard
+            currentConsumerUsage = ConsumerUsage.NONE
+
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_MOUSE,
+                    payload = HidReportDescriptor.encodeMouseReport(0, 0, 0, 0),
+                ),
+            )
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_KEYBOARD,
+                    payload = emptyKeyboard.copyOf(),
+                ),
+            )
+            discreteQueue.addLast(
+                QueuedReport(
+                    reportId = HidReportDescriptor.REPORT_ID_CONSUMER,
+                    payload = HidReportDescriptor.encodeConsumerReport(ConsumerUsage.NONE),
+                ),
+            )
+            nextDiscreteAllowedNs = 0L
+            senderCondition.signalAll()
+        }
+    }
+
+    private fun clearLocalInputState() {
+        senderLock.withLock {
+            discreteQueue.clear()
+            pendingGamepadState = GamepadState.NEUTRAL
+            pendingGamepadVersion++
+            mouseButtons = MouseButtons.NONE
+            pendingMouseDx = 0
+            pendingMouseDy = 0
+            pendingMouseWheel = 0
+            currentKeyboardReport = ByteArray(HidReportDescriptor.KEYBOARD_REPORT_SIZE)
+            currentConsumerUsage = ConsumerUsage.NONE
         }
     }
 
@@ -576,7 +883,6 @@ class BluetoothHidEngine(context: Context) {
                 return
             }
 
-            // Disconnect any previous host first so single-host switching feels instant.
             val current = hostDevice
             if (current != null && current.address != device.address) {
                 proxy.disconnect(current)
@@ -729,8 +1035,6 @@ class BluetoothHidEngine(context: Context) {
         val proxy = hidDevice ?: return
         if (!BluetoothPermissions.hasConnectPermission(appContext)) return
         try {
-            // Passing null for inQos/outQos avoids strict OEM Bluetooth stack rejections
-            // while allowing immediate best-effort interrupt IN report delivery.
             val success = proxy.registerApp(
                 sdpSettings,
                 null,
@@ -742,7 +1046,7 @@ class BluetoothHidEngine(context: Context) {
                 _uiState.update {
                     it.copy(
                         connectionState = HidConnectionState.ERROR,
-                        statusMessage = "Failed to register HID gamepad SDP profile",
+                        statusMessage = "Failed to register composite HID profile",
                     )
                 }
             }
@@ -757,9 +1061,9 @@ class BluetoothHidEngine(context: Context) {
         }
     }
 
-    private fun requestImmediateSend() {
+    private fun requestImmediateGamepadSend() {
         senderLock.withLock {
-            forceSendOnce = true
+            forceGamepadSend = true
             senderCondition.signalAll()
         }
     }
@@ -784,69 +1088,114 @@ class BluetoothHidEngine(context: Context) {
     }
 
     private fun senderLoop() {
-        val reportBuffer = ByteArray(HidReportDescriptor.REPORT_SIZE_BYTES)
-        windowStartNs = SystemClock.elapsedRealtimeNanos()
+        val gamepadBuffer = ByteArray(HidReportDescriptor.GAMEPAD_REPORT_SIZE)
+        val mouseBuffer = ByteArray(HidReportDescriptor.MOUSE_REPORT_SIZE)
+        val nowInit = SystemClock.elapsedRealtimeNanos()
+        windowStartNs = nowInit
+        lastTelemetryUpdateNs = nowInit
 
         while (senderRunning) {
-            val stateToSend: GamepadState
-            val versionToSend: Long
-            val forced: Boolean
+            var reportId = 0
+            var payloadToSend: ByteArray? = null
+            var forceTelemetry = false
+            var waitNs = Long.MAX_VALUE
 
             senderLock.withLock {
-                while (senderRunning && pendingVersion == sentVersion && !forceSendOnce) {
-                    senderCondition.await()
-                }
-                if (!senderRunning) return
+                while (senderRunning) {
+                    val nowNs = SystemClock.elapsedRealtimeNanos()
 
-                val nowNs = SystemClock.elapsedRealtimeNanos()
-                val candidate = pendingState
-                val isEdge = forceSendOnce || candidate.hasImmediateEdgeFrom(lastSentState)
-
-                if (!isEdge) {
-                    val elapsedNs = nowNs - lastSentTimeNs
-                    val remainingNs = MIN_ANALOG_INTERVAL_NS - elapsedNs
-                    if (remainingNs > 0L) {
-                        senderCondition.awaitNanos(remainingNs)
-                        if (!senderRunning) return
+                    // 1. Highest priority: ordered discrete reports (Keyboard, Consumer, Mouse buttons, Reset)
+                    if (discreteQueue.isNotEmpty()) {
+                        val remaining = nextDiscreteAllowedNs - nowNs
+                        if (remaining <= 0L) {
+                            val item = discreteQueue.removeFirst()
+                            reportId = item.reportId
+                            payloadToSend = item.payload
+                            nextDiscreteAllowedNs = nowNs + (item.minDelayAfterMs * 1_000_000L)
+                            forceTelemetry = true
+                            break
+                        } else {
+                            waitNs = minOf(waitNs, remaining)
+                        }
                     }
-                }
 
-                stateToSend = pendingState
-                versionToSend = pendingVersion
-                forced = forceSendOnce
-                forceSendOnce = false
+                    // 2. Pending Gamepad report (Report ID 1)
+                    if (pendingGamepadVersion != sentGamepadVersion || forceGamepadSend) {
+                        val candidate = pendingGamepadState
+                        val isEdge = forceGamepadSend || candidate.hasImmediateEdgeFrom(lastSentGamepadState)
+                        val remaining = if (isEdge) 0L else MIN_ANALOG_INTERVAL_NS - (nowNs - lastGamepadSendNs)
+                        if (remaining <= 0L) {
+                            HidReportDescriptor.encodeInputReport(
+                                state = candidate,
+                                mappingProfile = mappingProfile,
+                                analogTriggersEnabled = analogTriggersEnabled,
+                                deadzone = deadzone,
+                                out = gamepadBuffer,
+                            )
+                            sentGamepadVersion = pendingGamepadVersion
+                            lastSentGamepadState = candidate
+                            lastGamepadSendNs = nowNs
+                            forceTelemetry = forceGamepadSend
+                            forceGamepadSend = false
+                            reportId = HidReportDescriptor.REPORT_ID_GAMEPAD
+                            payloadToSend = gamepadBuffer
+                            break
+                        } else {
+                            waitNs = minOf(waitNs, remaining)
+                        }
+                    }
+
+                    // 3. Accumulated Mouse movement / scroll deltas (Report ID 2)
+                    if (pendingMouseDx != 0 || pendingMouseDy != 0 || pendingMouseWheel != 0) {
+                        val remaining = MIN_ANALOG_INTERVAL_NS - (nowNs - lastMouseMoveSendNs)
+                        if (remaining <= 0L) {
+                            val dx = pendingMouseDx.coerceIn(-127, 127)
+                            val dy = pendingMouseDy.coerceIn(-127, 127)
+                            val wheel = pendingMouseWheel.coerceIn(-127, 127)
+                            pendingMouseDx -= dx
+                            pendingMouseDy -= dy
+                            pendingMouseWheel -= wheel
+                            lastMouseMoveSendNs = nowNs
+                            HidReportDescriptor.encodeMouseReport(
+                                buttonsMask = mouseButtons,
+                                dx = dx,
+                                dy = dy,
+                                wheel = wheel,
+                                out = mouseBuffer,
+                            )
+                            reportId = HidReportDescriptor.REPORT_ID_MOUSE
+                            payloadToSend = mouseBuffer
+                            break
+                        } else {
+                            waitNs = minOf(waitNs, remaining)
+                        }
+                    }
+
+                    if (waitNs == Long.MAX_VALUE) {
+                        senderCondition.await()
+                    } else {
+                        senderCondition.awaitNanos(waitNs)
+                    }
+                    waitNs = Long.MAX_VALUE
+                }
             }
 
-            HidReportDescriptor.encodeInputReport(
-                state = stateToSend,
-                mappingProfile = mappingProfile,
-                analogTriggersEnabled = analogTriggersEnabled,
-                deadzone = deadzone,
-                out = reportBuffer,
-            )
+            if (!senderRunning) return
+            val payload = payloadToSend ?: continue
 
             val proxy = hidDevice
             val host = hostDevice
-            val shouldSend = transportEnabled && isAppRegistered && proxy != null && host != null
+            val isGamepad = reportId == HidReportDescriptor.REPORT_ID_GAMEPAD
+            val allowedByTransport = if (isGamepad) transportEnabled else true
+            val shouldSend = allowedByTransport && isAppRegistered && proxy != null && host != null
             var delivered = false
 
             if (shouldSend && BluetoothPermissions.hasConnectPermission(appContext)) {
                 try {
-                    delivered = proxy!!.sendReport(
-                        host!!,
-                        HidReportDescriptor.REPORT_ID,
-                        reportBuffer,
-                    )
+                    delivered = proxy!!.sendReport(host!!, reportId, payload)
                 } catch (e: SecurityException) {
-                    Log.w(TAG, "SecurityException in sendReport", e)
+                    Log.w(TAG, "SecurityException in sendReport(id=$reportId)", e)
                 }
-            }
-
-            val nowNs = SystemClock.elapsedRealtimeNanos()
-            senderLock.withLock {
-                sentVersion = versionToSend
-                lastSentState = stateToSend
-                lastSentTimeNs = nowNs
             }
 
             if (delivered) {
@@ -854,17 +1203,19 @@ class BluetoothHidEngine(context: Context) {
                 windowReportsSent++
             }
 
-            // Publish debug hex & TX rate at most every 250ms (or on forced send) to stay light on UI.
-            val windowElapsedNs = nowNs - windowStartNs
-            if (forced || windowElapsedNs >= RATE_WINDOW_NS) {
-                val hz = if (windowElapsedNs > 0L) {
-                    ((windowReportsSent * 1_000_000_000L) / windowElapsedNs).toInt()
-                } else {
-                    0
+            val nowNs = SystemClock.elapsedRealtimeNanos()
+            val elapsedSinceUpdate = nowNs - lastTelemetryUpdateNs
+            if (forceTelemetry && elapsedSinceUpdate >= MIN_DISCRETE_UI_UPDATE_NS ||
+                (nowNs - windowStartNs) >= RATE_WINDOW_NS
+            ) {
+                val windowElapsed = (nowNs - windowStartNs).coerceAtLeast(1L)
+                val hz = ((windowReportsSent * 1_000_000_000L) / windowElapsed).toInt()
+                if ((nowNs - windowStartNs) >= RATE_WINDOW_NS) {
+                    windowReportsSent = 0
+                    windowStartNs = nowNs
                 }
-                windowReportsSent = 0
-                windowStartNs = nowNs
-                val hex = HidReportDescriptor.formatHex(reportBuffer)
+                lastTelemetryUpdateNs = nowNs
+                val hex = "[%02X] %s".format(reportId, HidReportDescriptor.formatHex(payload))
                 _uiState.update {
                     it.copy(
                         reportsSent = totalReportsSent,
@@ -957,8 +1308,15 @@ class BluetoothHidEngine(context: Context) {
     companion object {
         private const val TAG = "BluetoothHidEngine"
 
-        // 8 ms spacing between continuous analog reports (~125 Hz ceiling).
+        // 8 ms spacing between continuous analog/mouse reports (~125 Hz ceiling).
         private const val MIN_ANALOG_INTERVAL_NS = 8_000_000L
         private const val RATE_WINDOW_NS = 250_000_000L
+        private const val MIN_DISCRETE_UI_UPDATE_NS = 30_000_000L
+
+        // Discrete report pacing keeps rapid keyboard/consumer taps reliable across TV & PC hosts.
+        private const val KEY_HOLD_MS = 16L
+        private const val KEY_GAP_MS = 10L
+        private const val STREAM_KEY_HOLD_MS = 8L
+        private const val STREAM_KEY_GAP_MS = 8L
     }
 }

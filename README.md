@@ -1,88 +1,35 @@
-# Android Bluetooth HID Gamepad Controller
+# Android 4-in-1 Bluetooth Composite HID Controller
 
-A native Kotlin + Jetpack Compose Android app that turns your phone into a **true Bluetooth HID Gamepad** compatible with **Android TV Boxes, Windows, Linux, and macOS**, plus an optional **Wi-Fi UDP → XInput (Xbox 360)** companion server for Windows.
+A native Kotlin + Jetpack Compose Android app that turns your phone into a **4-in-1 Bluetooth Composite HID Device** (**Gamepad**, **TV Box Remote**, **Mouse / Trackpad**, and **Keyboard**) over a **single Bluetooth connection** with instant 1-tap mode switching, compatible with **Android TV Boxes, Windows, Linux, and macOS**, plus an optional **Wi-Fi UDP → XInput (Xbox 360)** companion server for Windows.
 
-## Features
+## Modes & Features
 
-- **Minimalist OLED Interface (Strict Landscape, Immersive Fullscreen)**
-  - Pure `#000000` black background, thin `#555555` circular outlines, crisp `#FFFFFF` labels, `FLAG_KEEP_SCREEN_ON`, and hidden system bars.
-  - Exact layout:
-    - **Top-center**: Select/Back (`←` pill), Home/Guide (gamepad circle), Start (`→` pill).
-    - **Top-left / Top-right**: `LT`, `LB` and `RB`, `RT`.
-    - **Mid-left**: 4 separate circular D-Pad buttons (`^`, `v`, `<`, `>`).
-    - **Mid-right**: Xbox diamond face buttons (`Y`, `X`, `B`, `A`).
-    - **Bottom-left / Bottom-right**: `L3` + large Left Analog Stick, `R3` + large Right Analog Stick with knurled grey textured caps that snap back to center.
-  - **True Multi-Touch** via a unified `awaitPointerEventScope` engine with per-`PointerId` locking (zero cross-talk between sticks, triggers, D-Pad diagonals, and face button chords) and subtle haptic ticks on press.
-  - **Collapsible Settings / Connection Drawer** tucked into the top-right corner during gameplay.
-- **Bluetooth HID Engine (`BluetoothHidDevice`, API 28–35)**
-  - Standard USB/Bluetooth HID Gamepad Report Descriptor (Report ID `1`, 9-byte payload):
-    - 16 digital buttons (`Generic.kl` / Linux `BTN_GAMEPAD` aligned by default, plus optional `Compact 1–13` legacy DirectInput mode).
-    - 8-direction Hat Switch (D-Pad) with null state (`8` = neutral).
-    - 4 signed 8-bit Analog Axes (`X`, `Y`, `Z`, `Rz`, `-127..127`).
-    - 2 unsigned 8-bit Simulation Trigger Axes (`Brake` / `Accelerator`, `0..255`), toggleable to Digital Only.
-  - Dedicated background sender thread: **immediate zero-lag transmit** on button/D-Pad edges and stick releases, plus up to **125 Hz** analog streaming.
-  - Full Android 12+ runtime permission flow (`BLUETOOTH_CONNECT`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_SCAN`).
-- **Optional PC Companion Script (`/pc-server`)**
+- **Minimalist OLED Pure-Black UI (`#000000`, `#555555` outlines, `#FFFFFF` icons/labels)** with subtle haptic ticks, `FLAG_KEEP_SCREEN_ON`, and hidden system bars.
+- **Instant Mode Switcher & Smart Orientation**:
+  - Compact top-right expandable switcher in **Gamepad** mode (never interferes with multi-touch gameplay) and full 1-tap `[Gamepad] [Remote] [Mouse] [Keyboard]` bar in Portrait modes.
+  - Auto-switches to **Landscape** in Gamepad mode and **Portrait** in Remote, Mouse, and Keyboard modes (overridable to `Landscape` / `Portrait` in Settings).
+  - Resets all active HID reports to neutral on every mode switch so no key or button stays stuck.
+- **Gamepad Mode (Landscape, Report ID `1`)**:
+  - Exact minimalist Xbox-style layout (`LT`/`LB`, `RB`/`RT`, `Back`/`Home`/`Start`, 4-button D-Pad, diamond `Y/X/B/A`, `L3` + Left Stick, Right Stick + `R3`), unified `awaitPointerEventScope` multi-touch, and optional radial deadzone / analog triggers.
+- **TV Box Remote Mode (Portrait, Report IDs `3` & `4`)**:
+  - Power/Sleep (`0x0030`), Mute (`0x00E2`), large circular D-Pad (Keyboard Arrow keys) + central `OK` (`Enter`), `Back` (`AC Back 0x0224` or toggleable `Escape`), `Home` (`AC Home 0x0223`), `Menu`, Volume Up/Down pill rocker (`0x00E9`/`0x00EA`), Media controls (`Prev`/`Play-Pause`/`Next`), and quick Keyboard shortcut button.
+- **Mouse / Trackpad Mode (Portrait, Report ID `2`)**:
+  - Multi-touch pure-black trackpad: 1-finger move/tap (Left Click), 2-finger tap (Right Click), 2-finger vertical drag (Scroll Wheel), double-tap & hold (Drag & Drop), dedicated `LEFT`/`MID`/`RIGHT` buttons, sensitivity slider, and optional **Air Mouse** gyroscope toggle (`Sensor.TYPE_GYROSCOPE`).
+- **Keyboard Mode (Portrait, Report ID `3`)**:
+  - Auto-opens Android's native soft keyboard and streams typed US-QWERTY ASCII characters + Backspace/Enter/Tab/Space live over HID, plus a scrollable quick-shortcut bar (`Esc`, `Tab`, `Win`, `Alt+Tab`, `Alt+Shift`, `Win+Space`, `Ctrl+C`, `Ctrl+V`, `Ctrl+Z`, `Del`, `Alt+F4`, Arrow keys).
+- **Optional PC Companion Script (`/pc-server`)**:
   - Python UDP bridge using `vgamepad` (ViGEmBus) to emulate an Xbox 360 controller over local Wi-Fi.
 
-## Project Structure
+## Composite HID Report Descriptor (Single Connection)
 
-```text
-gamepad-controller/
-├── settings.gradle.kts
-├── build.gradle.kts
-├── gradle.properties
-├── gradle/
-│   ├── libs.versions.toml
-│   └── wrapper/
-├── app/
-│   ├── build.gradle.kts
-│   ├── proguard-rules.pro
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml
-│       │   ├── res/
-│       │   │   ├── drawable/ic_launcher_{background,foreground}.xml
-│       │   │   ├── mipmap-anydpi-v26/ic_launcher.xml
-│       │   │   └── values/{strings,themes}.xml
-│       │   └── java/com/gamepad/hid/
-│       │       ├── MainActivity.kt
-│       │       ├── GamepadViewModel.kt
-│       │       ├── hid/
-│       │       │   ├── GamepadButton.kt
-│       │       │   ├── GamepadState.kt
-│       │       │   └── HidReportDescriptor.kt
-│       │       ├── bluetooth/
-│       │       │   ├── BluetoothPermissions.kt
-│       │       │   └── BluetoothHidEngine.kt
-│       │       ├── network/
-│       │       │   └── UdpGamepadClient.kt
-│       │       └── ui/
-│       │           ├── GamepadLayout.kt
-│       │           ├── GamepadSurface.kt
-│       │           ├── ConnectionDrawer.kt
-│       │           └── theme/Theme.kt
-│       └── test/java/com/gamepad/hid/
-│           └── HidReportDescriptorTest.kt
-└── pc-server/
-    ├── gamepad_server.py
-    ├── requirements.txt
-    └── README.md
-```
+| Report ID | Mode | Size | Payload Layout |
+| --- | --- | --- | --- |
+| `1` | Gamepad | 9 B | 16 buttons (`2B`), 4-bit Hat Switch + 4-bit pad (`1B`), `LX/LY/RX/RY` int8 (`4B`), `Brake/Accelerator` uint8 (`2B`) |
+| `2` | Mouse | 4 B | 3 buttons + 5-bit pad (`1B`), relative `X/Y/Wheel` int8 (`3B`) |
+| `3` | Keyboard (Boot) | 8 B | Modifiers (`1B`), reserved (`1B`), 6 simultaneous keycode bytes (`6B`) |
+| `4` | Consumer Control | 2 B | 16-bit LE usage (`0x0000..0x03FF`: Volume, Mute, Media, AC Back/Home, Power) |
 
-## HID Input Report Layout (Report ID `1`, 9 bytes)
-
-| Byte | Bits | Field | Range | Android TV / Linux Mapping |
-| --- | --- | --- | --- | --- |
-| `0..1` | `16` | Buttons 1–16 | bitmask | `A(0), B(1), [C(2)], X(3), Y(4), [Z(5)], LB(6), RB(7), LT(8), RT(9), Back(10), Start(11), Home(12), L3(13), R3(14)` |
-| `2` | `0..3` | Hat Switch | `0..7` (`8` = neutral) | `ABS_HAT0X` / `ABS_HAT0Y` |
-| `2` | `4..7` | Padding | `0` | constant |
-| `3` | `8` | Left Stick X | `-127..127` | `AXIS_X` |
-| `4` | `8` | Left Stick Y | `-127..127` | `AXIS_Y` |
-| `5` | `8` | Right Stick X (`Z`) | `-127..127` | `AXIS_Z` |
-| `6` | `8` | Right Stick Y (`Rz`) | `-127..127` | `AXIS_RZ` |
-| `7` | `8` | Left Trigger (`Brake`) | `0..255` | `AXIS_BRAKE` |
-| `8` | `8` | Right Trigger (`Accelerator`) | `0..255` | `AXIS_GAS` |
+> **Upgrading from v1?** Unpair and re-pair your phone once on your TV Box or PC so the host refreshes its cached SDP HID Report Descriptor with all 4 Report IDs.
 
 ## Build Instructions (APK)
 

@@ -60,7 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.hid.ConnectionMode
+import com.gamepad.hid.ControllerMode
 import com.gamepad.hid.GamepadSettings
+import com.gamepad.hid.OrientationMode
 import com.gamepad.hid.bluetooth.BluetoothDeviceInfo
 import com.gamepad.hid.bluetooth.BluetoothUiState
 import com.gamepad.hid.bluetooth.HidConnectionState
@@ -83,11 +85,15 @@ fun ConnectionDrawerOverlay(
     onConnectDevice: (String) -> Unit,
     onDisconnectHost: () -> Unit,
     onRefreshBonded: () -> Unit,
+    onControllerModeChange: (ControllerMode) -> Unit,
+    onOrientationModeChange: (OrientationMode) -> Unit,
     onConnectionModeChange: (ConnectionMode) -> Unit,
     onMappingProfileChange: (ButtonMappingProfile) -> Unit,
     onAnalogTriggersChange: (Boolean) -> Unit,
     onHapticsChange: (Boolean) -> Unit,
     onDeadzoneChange: (Float) -> Unit,
+    onRemoteBackAsEscapeChange: (Boolean) -> Unit,
+    onMouseSensitivityChange: (Float) -> Unit,
     onUdpHostChange: (String) -> Unit,
     onUdpPortChange: (String) -> Unit,
     onToggleUdpStreaming: () -> Unit,
@@ -144,6 +150,11 @@ fun ConnectionDrawerOverlay(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    ControllerModeSelectorSection(
+                        selected = settings.controllerMode,
+                        onSelect = onControllerModeChange,
+                    )
+
                     ModeSelectorSection(
                         selected = settings.connectionMode,
                         onSelect = onConnectionModeChange,
@@ -175,10 +186,13 @@ fun ConnectionDrawerOverlay(
                     ControllerOptionsSection(
                         settings = settings,
                         btState = btState,
+                        onOrientationModeChange = onOrientationModeChange,
                         onMappingProfileChange = onMappingProfileChange,
                         onAnalogTriggersChange = onAnalogTriggersChange,
                         onHapticsChange = onHapticsChange,
                         onDeadzoneChange = onDeadzoneChange,
+                        onRemoteBackAsEscapeChange = onRemoteBackAsEscapeChange,
+                        onMouseSensitivityChange = onMouseSensitivityChange,
                         onShowLiveDebugChange = onShowLiveDebugChange,
                     )
 
@@ -233,6 +247,56 @@ private fun DrawerHeader(
                 tint = OledColors.White,
                 modifier = Modifier.size(20.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ControllerModeSelectorSection(
+    selected: ControllerMode,
+    onSelect: (ControllerMode) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+            text = "ACTIVE MODE",
+            color = OledColors.TextSecondary,
+            fontSize = 10.sp,
+            letterSpacing = 0.8.sp,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(OledColors.Black)
+                .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            ControllerMode.entries.forEach { mode ->
+                val isSelected = mode == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (isSelected) OledColors.FillPressed else Color.Transparent)
+                        .border(
+                            width = if (isSelected) 1.dp else 0.dp,
+                            color = if (isSelected) OledColors.Outline else Color.Transparent,
+                            shape = RoundedCornerShape(7.dp),
+                        )
+                        .clickable { onSelect(mode) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = if (isSelected) OledColors.White else OledColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -548,15 +612,96 @@ private fun UdpSection(
 private fun ControllerOptionsSection(
     settings: GamepadSettings,
     btState: BluetoothUiState,
+    onOrientationModeChange: (OrientationMode) -> Unit,
     onMappingProfileChange: (ButtonMappingProfile) -> Unit,
     onAnalogTriggersChange: (Boolean) -> Unit,
     onHapticsChange: (Boolean) -> Unit,
     onDeadzoneChange: (Float) -> Unit,
+    onRemoteBackAsEscapeChange: (Boolean) -> Unit,
+    onMouseSensitivityChange: (Float) -> Unit,
     onShowLiveDebugChange: (Boolean) -> Unit,
 ) {
     SectionCard(title = "CONTROLLER TUNING") {
+        // Screen orientation mode override
+        Text("Screen Orientation", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(OledColors.Black)
+                .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(8.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            OrientationMode.entries.forEach { mode ->
+                val selected = mode == settings.orientationMode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) OledColors.FillPressed else Color.Transparent)
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) OledColors.Outline else Color.Transparent,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .clickable { onOrientationModeChange(mode) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = if (selected) OledColors.White else OledColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+        Text(
+            text = "Auto locks Landscape in Gamepad and Portrait in Remote, Mouse & Keyboard.",
+            color = OledColors.TextSecondary,
+            fontSize = 10.sp,
+        )
+
+        HorizontalDivider(color = OledColors.OutlineSubtle)
+
+        ToggleRow(
+            title = "Remote Back sends Escape",
+            subtitle = "Off: Consumer AC Back (0x0224) • On: Keyboard Esc (0x29)",
+            checked = settings.remoteBackAsEscape,
+            onCheckedChange = onRemoteBackAsEscapeChange,
+        )
+
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Mouse & Air Mouse Sensitivity", color = OledColors.White, fontSize = 12.sp)
+                Text(
+                    text = "${"%.1f".format(settings.mouseSensitivity)}x",
+                    color = OledColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Slider(
+                value = settings.mouseSensitivity,
+                onValueChange = onMouseSensitivityChange,
+                valueRange = 0.4f..3.5f,
+                colors = SliderDefaults.colors(
+                    thumbColor = OledColors.White,
+                    activeTrackColor = OledColors.White,
+                    inactiveTrackColor = OledColors.OutlineSubtle,
+                ),
+            )
+        }
+
+        HorizontalDivider(color = OledColors.OutlineSubtle)
+
         // Button mapping profile selector
-        Text("Button Profile", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text("Gamepad Button Profile", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ButtonMappingProfile.entries.forEach { profile ->
                 val selected = profile == settings.mappingProfile
@@ -593,7 +738,7 @@ private fun ControllerOptionsSection(
 
         ToggleRow(
             title = "Haptic Feedback",
-            subtitle = "Subtle tick on button & D-Pad press",
+            subtitle = "Subtle tick on button & key press",
             checked = settings.hapticsEnabled,
             onCheckedChange = onHapticsChange,
         )
@@ -625,14 +770,14 @@ private fun ControllerOptionsSection(
 
         ToggleRow(
             title = "Show HID Report Monitor",
-            subtitle = "Displays raw 9-byte hex report on screen",
+            subtitle = "Displays raw hex payload for Report IDs 1–4",
             checked = settings.showLiveDebug,
             onCheckedChange = onShowLiveDebugChange,
         )
 
         if (settings.showLiveDebug) {
             Text(
-                text = "HID IN [01]: ${btState.lastReportHex}",
+                text = "HID IN ${btState.lastReportHex}",
                 color = OledColors.White,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,

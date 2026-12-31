@@ -1,12 +1,19 @@
 package com.gamepad.hid
 
 import com.gamepad.hid.hid.ButtonMappingProfile
+import com.gamepad.hid.hid.ConsumerUsage
 import com.gamepad.hid.hid.DpadDirection
 import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadState
+import com.gamepad.hid.hid.HidKeycodes
+import com.gamepad.hid.hid.HidModifiers
 import com.gamepad.hid.hid.HidReportDescriptor
+import com.gamepad.hid.hid.MouseButtons
+import com.gamepad.hid.hid.UsQwertyMap
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -14,67 +21,75 @@ import java.nio.ByteOrder
 
 class HidReportDescriptorTest {
 
+    /**
+     * Parses the entire composite HID Report Descriptor byte-by-byte and confirms:
+     * - balanced COLLECTION / END_COLLECTION nesting
+     * - exact bit totals per Report ID matching encoder payload lengths
+     * - zero leaked Global Physical/Unit state across collections or into analog axes
+     * - all 4 expected Report IDs exist (1=Gamepad, 2=Mouse, 3=Keyboard, 4=Consumer)
+     */
     @Test
-    fun descriptor_totalInputBitsMatchReportSizeAndResetGlobals() {
+    fun compositeDescriptor_allFourReportIdsMatchBitSizesAndResetGlobals() {
         val desc = HidReportDescriptor.DESCRIPTOR
         var i = 0
-        var totalInputBits = 0
+        var depth = 0
+        var currentReportId = -1
         var reportSize = 0
         var reportCount = 0
         var physicalMax = 0
         var unit = 0
-        var reportId = -1
-        val sawAxisMinMax = mutableListOf<Pair<Int, Int>>()
+        val bitsByReportId = mutableMapOf<Int, Int>()
 
         while (i < desc.size) {
             val prefix = desc[i].toInt() and 0xFF
             val sizeCode = prefix and 0x03
             val dataLen = if (sizeCode == 3) 4 else sizeCode
             val tag = prefix and 0xFC
+            assertTrue("Descriptor truncated at index $i", i + 1 + dataLen <= desc.size)
+
             var value = 0
             for (b in 0 until dataLen) {
                 value = value or ((desc[i + 1 + b].toInt() and 0xFF) shl (8 * b))
             }
-            val signedValue = when (dataLen) {
-                1 -> value.toByte().toInt()
-                2 -> value.toShort().toInt()
-                else -> value
-            }
 
             when (tag) {
-                0x84 -> reportId = value // REPORT_ID
+                0xA0 -> depth++ // COLLECTION
+                0xC0 -> depth-- // END_COLLECTION
+                0x84 -> { // REPORT_ID
+                    currentReportId = value
+                    bitsByReportId.putIfAbsent(currentReportId, 0)
+                }
                 0x74 -> reportSize = value // REPORT_SIZE
                 0x94 -> reportCount = value // REPORT_COUNT
                 0x44 -> physicalMax = value // PHYSICAL_MAXIMUM
                 0x64 -> unit = value // UNIT
                 0x80 -> { // INPUT
+                    assertTrue("INPUT outside report ID", currentReportId > 0)
                     val bits = reportSize * reportCount
-                    totalInputBits += bits
-                    if (bits == 32) {
-                        // Analog sticks must not inherit Hat Switch unit or physical max!
+                    bitsByReportId[currentReportId] = (bitsByReportId[currentReportId] ?: 0) + bits
+                    if (currentReportId == HidReportDescriptor.REPORT_ID_GAMEPAD && bits == 32) {
                         assertEquals("Unit must be reset before analog axes", 0, unit)
                         assertEquals("Physical max must be reset before analog axes", 0, physicalMax)
-                        sawAxisMinMax.add(reportSize to reportCount)
                     }
-                    if (bits == 16 && reportSize == 8) {
-                        // Trigger axes (2 x 8-bit) must also have reset unit & physical max
-                        assertEquals(0, unit)
-                        assertEquals(0, physicalMax)
+                    if (currentReportId != HidReportDescriptor.REPORT_ID_GAMEPAD) {
+                        assertEquals("Unit leaked into Report ID $currentReportId", 0, unit)
+                        assertEquals("Physical max leaked into Report ID $currentReportId", 0, physicalMax)
                     }
                 }
             }
-            assertTrue("Descriptor truncated at index $i", i + 1 + dataLen <= desc.size)
             i += 1 + dataLen
-            // Validate signed parsing path isn't unused
-            if (tag == 0x14 && signedValue == -127) {
-                assertEquals(-127, signedValue)
-            }
         }
 
-        assertEquals(HidReportDescriptor.REPORT_ID, reportId)
-        assertEquals(HidReportDescriptor.REPORT_SIZE_BYTES * 8, totalInputBits)
-        assertEquals(listOf(8 to 4), sawAxisMinMax)
-        assertEquals(0xC0.toByte(), desc.last())
+        assertEquals("Unbalanced HID collections", 0, depth)
+        assertEquals(
+            mapOf(
+                HidReportDescriptor.REPORT_ID_GAMEPAD to HidReportDescriptor.GAMEPAD_REPORT_SIZE * 8,
+                HidReportDescriptor.REPORT_ID_MOUSE to HidReportDescriptor.MOUSE_REPORT_SIZE * 8,
+                HidReportDescriptor.REPORT_ID_KEYBOARD to HidReportDescriptor.KEYBOARD_REPORT_SIZE * 8,
+                HidReportDescriptor.REPORT_ID_CONSUMER to HidReportDescriptor.CONSUMER_REPORT_SIZE * 8,
+            ),
+            bitsByReportId,
+        )
     }
 
     @Test
@@ -89,12 +104,11 @@ class HidReportDescriptorTest {
         )
 
         val wireButtons = (report[0].toInt() and 0xFF) or ((report[1].toInt() and 0xFF) shl 8)
-        // Expected: bits 0,1,3,4,6,7,8,9,10,11,12,13,14 set; bits 2 (BTN_C), 5 (BTN_Z), 15 (spare) = 0
         val expectedMask = 0b0111_1111_1101_1011
         assertEquals(expectedMask, wireButtons)
         assertEquals(DpadDirection.HAT_NEUTRAL, report[2])
-        assertEquals(255, report[7].toInt() and 0xFF) // LT Brake
-        assertEquals(255, report[8].toInt() and 0xFF) // RT Accelerator
+        assertEquals(255, report[7].toInt() and 0xFF)
+        assertEquals(255, report[8].toInt() and 0xFF)
     }
 
     @Test
@@ -114,6 +128,74 @@ class HidReportDescriptorTest {
         assertTrue((wireButtons and (1 shl 9)) != 0)
         assertEquals(0, report[7].toInt() and 0xFF)
         assertEquals(0, report[8].toInt() and 0xFF)
+    }
+
+    @Test
+    fun encodeMouseReport_packsButtonsAndClampsRelativeDeltas() {
+        val report = HidReportDescriptor.encodeMouseReport(
+            buttonsMask = MouseButtons.LEFT or MouseButtons.RIGHT or 0xF8,
+            dx = 200,
+            dy = -180,
+            wheel = -5,
+        )
+        assertEquals(4, report.size)
+        assertEquals(0x03.toByte(), report[0])
+        assertEquals(127.toByte(), report[1])
+        assertEquals((-127).toByte(), report[2])
+        assertEquals((-5).toByte(), report[3])
+    }
+
+    @Test
+    fun encodeKeyboardReport_bootFormatSupportsModifiersAndSixKeys() {
+        val keys = byteArrayOf(0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A)
+        val report = HidReportDescriptor.encodeKeyboardReport(
+            modifiers = HidModifiers.LEFT_CTRL or HidModifiers.LEFT_SHIFT,
+            keycodes = keys,
+        )
+        assertEquals(8, report.size)
+        assertArrayEquals(
+            byteArrayOf(0x03, 0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09),
+            report,
+        )
+    }
+
+    @Test
+    fun usQwertyMap_coversPrintableAsciiAndSpecialKeys() {
+        val printable = buildString {
+            for (ch in ' '..'~') append(ch)
+        } + "\n\t\b"
+        for (ch in printable) {
+            assertNotNull("Missing HID mapping for '$ch' (${ch.code})", UsQwertyMap.mapChar(ch))
+        }
+        assertEquals(HidModifiers.LEFT_SHIFT, UsQwertyMap.mapChar('A')?.modifiers)
+        assertEquals(0x04.toByte(), UsQwertyMap.mapChar('A')?.keycode)
+        assertEquals(HidModifiers.LEFT_SHIFT, UsQwertyMap.mapChar('@')?.modifiers)
+        assertEquals(HidKeycodes.ENTER, UsQwertyMap.mapChar('\n')?.keycode)
+        assertEquals(HidKeycodes.SPACE, UsQwertyMap.mapChar(' ')?.keycode)
+        assertEquals(HidKeycodes.BACKSPACE, UsQwertyMap.mapChar('\b')?.keycode)
+    }
+
+    @Test
+    fun encodeConsumerReport_encodesAllTvRemoteUsagesLittleEndian() {
+        val cases = listOf(
+            ConsumerUsage.VOLUME_UP to byteArrayOf(0xE9.toByte(), 0x00),
+            ConsumerUsage.VOLUME_DOWN to byteArrayOf(0xEA.toByte(), 0x00),
+            ConsumerUsage.MUTE to byteArrayOf(0xE2.toByte(), 0x00),
+            ConsumerUsage.PLAY_PAUSE to byteArrayOf(0xCD.toByte(), 0x00),
+            ConsumerUsage.NEXT_TRACK to byteArrayOf(0xB5.toByte(), 0x00),
+            ConsumerUsage.PREV_TRACK to byteArrayOf(0xB6.toByte(), 0x00),
+            ConsumerUsage.AC_BACK to byteArrayOf(0x24.toByte(), 0x02),
+            ConsumerUsage.AC_HOME to byteArrayOf(0x23.toByte(), 0x02),
+            ConsumerUsage.POWER to byteArrayOf(0x30.toByte(), 0x00),
+            ConsumerUsage.NONE to byteArrayOf(0x00, 0x00),
+        )
+        for ((usage, expected) in cases) {
+            assertArrayEquals(
+                "Mismatch for usage 0x${usage.toString(16)}",
+                expected,
+                HidReportDescriptor.encodeConsumerReport(usage),
+            )
+        }
     }
 
     @Test
@@ -165,13 +247,10 @@ class HidReportDescriptorTest {
         assertEquals('P'.code.toByte(), buf.get())
         assertEquals(1.toByte(), buf.get())
         assertEquals(0x1234.toShort(), buf.short)
-        // A = bit 0, START = bit 11
         assertEquals(((1 shl 0) or (1 shl 11)).toShort(), buf.short)
         assertEquals(1.toByte(), buf.get()) // NE
-        // Radial clamping projects square corner (-1, 1) onto the unit circle: -127 / sqrt(2) ~= 90
         assertEquals((-90).toByte(), buf.get())
         assertEquals(90.toByte(), buf.get())
-        // Float32 division/multiplication in radial scaling yields +/-63.499996 -> symmetric +/-63
         assertEquals(63.toByte(), buf.get())
         assertEquals((-63).toByte(), buf.get())
         assertEquals(255.toByte(), buf.get())

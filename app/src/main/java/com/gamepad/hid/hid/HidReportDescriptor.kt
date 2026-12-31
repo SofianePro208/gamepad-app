@@ -1,25 +1,46 @@
 package com.gamepad.hid.hid
 
 /**
- * Standard USB/Bluetooth HID Report Descriptor and zero-allocation packet encoders.
+ * Composite USB/Bluetooth HID Report Descriptor combining 4 Report IDs over a single connection,
+ * plus zero-allocation packet encoders for every report type.
  *
- * Input Report ID [REPORT_ID] payload layout (9 bytes, excluding Report ID header byte):
- *   Bytes 0–1 : 16 digital buttons (little-endian bitmask, 1 bit each)
- *   Byte  2   : Hat switch (bits 0–3: 0..7 = N, NE, E, SE, S, SW, W, NW; 8 = neutral)
- *               + 4 constant padding bits (bits 4–7 = 0)
- *   Byte  3   : Left Stick X  (signed int8, -127..127)
- *   Byte  4   : Left Stick Y  (signed int8, -127..127; -127 = up, +127 = down)
- *   Byte  5   : Right Stick X (signed int8, -127..127, HID Usage Z)
- *   Byte  6   : Right Stick Y (signed int8, -127..127, HID Usage Rz)
- *   Byte  7   : Left Trigger  (unsigned uint8, 0..255, Simulation Controls Brake -> AXIS_BRAKE)
- *   Byte  8   : Right Trigger (unsigned uint8, 0..255, Simulation Controls Accelerator -> AXIS_GAS)
+ * Report ID 1 — Gamepad (9-byte payload, excluding Report ID):
+ *   Bytes 0–1 : 16 digital buttons (little-endian bitmask)
+ *   Byte  2   : 4-bit Hat Switch (0..7 clockwise from N, 8 = neutral) + 4-bit padding
+ *   Bytes 3–6 : 4 signed int8 axes: Left X, Left Y, Right X (Z), Right Y (Rz) in [-127, 127]
+ *   Bytes 7–8 : 2 unsigned uint8 trigger axes: Brake (LT), Accelerator (RT) in [0, 255]
  *
- * Note: Android's `BluetoothHidDevice.sendReport(host, REPORT_ID, data)` prepends the report ID
- * automatically, so `data` must contain strictly the 9 payload bytes.
+ * Report ID 2 — Mouse (4-byte payload):
+ *   Byte  0   : 3 buttons (bit 0=Left, bit 1=Right, bit 2=Middle) + 5-bit constant padding
+ *   Byte  1   : Relative X (-127..127)
+ *   Byte  2   : Relative Y (-127..127)
+ *   Byte  3   : Relative vertical Wheel (-127..127)
+ *
+ * Report ID 3 — Standard Boot-Compatible Keyboard (8-byte payload):
+ *   Byte  0   : Modifiers (LCtrl..RGui, Usage 0xE0..0xE7)
+ *   Byte  1   : Reserved constant byte (0x00)
+ *   Bytes 2–7 : 6 simultaneous keycode array bytes
+ *
+ * Report ID 4 — Consumer Control / TV Remote & Media (2-byte payload):
+ *   Bytes 0–1 : 16-bit little-endian Consumer usage code (0x0000..0x03FF, 0x0000 = released)
+ *
+ * Note: Android's `BluetoothHidDevice.sendReport(host, reportId, payload)` prepends the Report ID
+ * automatically, so payload arrays contain strictly the bytes listed above.
  */
 object HidReportDescriptor {
-    const val REPORT_ID: Int = 1
-    const val REPORT_SIZE_BYTES: Int = 9
+    const val REPORT_ID_GAMEPAD: Int = 1
+    const val REPORT_ID_MOUSE: Int = 2
+    const val REPORT_ID_KEYBOARD: Int = 3
+    const val REPORT_ID_CONSUMER: Int = 4
+
+    // Backwards-compatible alias kept for existing callers/tests.
+    const val REPORT_ID: Int = REPORT_ID_GAMEPAD
+
+    const val GAMEPAD_REPORT_SIZE: Int = 9
+    const val REPORT_SIZE_BYTES: Int = GAMEPAD_REPORT_SIZE
+    const val MOUSE_REPORT_SIZE: Int = 4
+    const val KEYBOARD_REPORT_SIZE: Int = 8
+    const val CONSUMER_REPORT_SIZE: Int = 2
 
     const val UDP_MAGIC_0: Byte = 'G'.code.toByte()
     const val UDP_MAGIC_1: Byte = 'P'.code.toByte()
@@ -27,11 +48,13 @@ object HidReportDescriptor {
     const val UDP_PACKET_SIZE_BYTES: Int = 14
 
     val DESCRIPTOR: ByteArray = byteArrayOf(
-        // Collection: Generic Desktop -> Game Pad
+        // =========================================================================
+        // Report ID 1: Gamepad (9 bytes)
+        // =========================================================================
         0x05.toByte(), 0x01.toByte(), // USAGE_PAGE (Generic Desktop)
         0x09.toByte(), 0x05.toByte(), // USAGE (Game Pad)
         0xA1.toByte(), 0x01.toByte(), // COLLECTION (Application)
-        0x85.toByte(), REPORT_ID.toByte(), // REPORT_ID (1)
+        0x85.toByte(), REPORT_ID_GAMEPAD.toByte(), // REPORT_ID (1)
 
         // 16 Buttons (2 bytes)
         0x05.toByte(), 0x09.toByte(), //   USAGE_PAGE (Button)
@@ -55,12 +78,12 @@ object HidReportDescriptor {
         0x95.toByte(), 0x01.toByte(), //   REPORT_COUNT (1)
         0x81.toByte(), 0x42.toByte(), //   INPUT (Data,Var,Abs,Null State)
 
-        // Reset Physical Min/Max and Unit globals so they do not leak into analog axes.
+        // Reset Physical Min/Max and Unit globals so they do not leak into subsequent reports.
         0x35.toByte(), 0x00.toByte(), //   PHYSICAL_MINIMUM (0)
         0x45.toByte(), 0x00.toByte(), //   PHYSICAL_MAXIMUM (0)
         0x65.toByte(), 0x00.toByte(), //   UNIT (None)
 
-        // 4 constant padding bits to byte-align after the Hat Switch nibble
+        // 4 constant padding bits
         0x75.toByte(), 0x04.toByte(), //   REPORT_SIZE (4)
         0x95.toByte(), 0x01.toByte(), //   REPORT_COUNT (1)
         0x81.toByte(), 0x01.toByte(), //   INPUT (Cnst,Var,Abs)
@@ -85,22 +108,107 @@ object HidReportDescriptor {
         0x75.toByte(), 0x08.toByte(), //   REPORT_SIZE (8)
         0x95.toByte(), 0x02.toByte(), //   REPORT_COUNT (2)
         0x81.toByte(), 0x02.toByte(), //   INPUT (Data,Var,Abs)
+        0xC0.toByte(),                // END_COLLECTION
 
+        // =========================================================================
+        // Report ID 2: Mouse (4 bytes)
+        // =========================================================================
+        0x05.toByte(), 0x01.toByte(), // USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x02.toByte(), // USAGE (Mouse)
+        0xA1.toByte(), 0x01.toByte(), // COLLECTION (Application)
+        0x85.toByte(), REPORT_ID_MOUSE.toByte(), // REPORT_ID (2)
+        0x09.toByte(), 0x01.toByte(), //   USAGE (Pointer)
+        0xA1.toByte(), 0x00.toByte(), //   COLLECTION (Physical)
+
+        // 3 Mouse Buttons + 5-bit padding (1 byte)
+        0x05.toByte(), 0x09.toByte(), //     USAGE_PAGE (Button)
+        0x19.toByte(), 0x01.toByte(), //     USAGE_MINIMUM (Button 1)
+        0x29.toByte(), 0x03.toByte(), //     USAGE_MAXIMUM (Button 3)
+        0x15.toByte(), 0x00.toByte(), //     LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x01.toByte(), //     LOGICAL_MAXIMUM (1)
+        0x95.toByte(), 0x03.toByte(), //     REPORT_COUNT (3)
+        0x75.toByte(), 0x01.toByte(), //     REPORT_SIZE (1)
+        0x81.toByte(), 0x02.toByte(), //     INPUT (Data,Var,Abs)
+        0x95.toByte(), 0x01.toByte(), //     REPORT_COUNT (1)
+        0x75.toByte(), 0x05.toByte(), //     REPORT_SIZE (5)
+        0x81.toByte(), 0x01.toByte(), //     INPUT (Cnst,Var,Abs)
+
+        // Relative X, Y, vertical Wheel in [-127, 127] (3 bytes)
+        0x05.toByte(), 0x01.toByte(), //     USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x30.toByte(), //     USAGE (X)
+        0x09.toByte(), 0x31.toByte(), //     USAGE (Y)
+        0x09.toByte(), 0x38.toByte(), //     USAGE (Wheel)
+        0x15.toByte(), 0x81.toByte(), //     LOGICAL_MINIMUM (-127)
+        0x25.toByte(), 0x7F.toByte(), //     LOGICAL_MAXIMUM (127)
+        0x75.toByte(), 0x08.toByte(), //     REPORT_SIZE (8)
+        0x95.toByte(), 0x03.toByte(), //     REPORT_COUNT (3)
+        0x81.toByte(), 0x06.toByte(), //     INPUT (Data,Var,Rel)
+        0xC0.toByte(),                //   END_COLLECTION
+        0xC0.toByte(),                // END_COLLECTION
+
+        // =========================================================================
+        // Report ID 3: Standard Boot-Compatible Keyboard (8 bytes)
+        // =========================================================================
+        0x05.toByte(), 0x01.toByte(), // USAGE_PAGE (Generic Desktop)
+        0x09.toByte(), 0x06.toByte(), // USAGE (Keyboard)
+        0xA1.toByte(), 0x01.toByte(), // COLLECTION (Application)
+        0x85.toByte(), REPORT_ID_KEYBOARD.toByte(), // REPORT_ID (3)
+
+        // Modifier byte (LCtrl..RGui)
+        0x05.toByte(), 0x07.toByte(), //   USAGE_PAGE (Keyboard/Keypad)
+        0x19.toByte(), 0xE0.toByte(), //   USAGE_MINIMUM (Left Control)
+        0x29.toByte(), 0xE7.toByte(), //   USAGE_MAXIMUM (Right GUI)
+        0x15.toByte(), 0x00.toByte(), //   LOGICAL_MINIMUM (0)
+        0x25.toByte(), 0x01.toByte(), //   LOGICAL_MAXIMUM (1)
+        0x75.toByte(), 0x01.toByte(), //   REPORT_SIZE (1)
+        0x95.toByte(), 0x08.toByte(), //   REPORT_COUNT (8)
+        0x81.toByte(), 0x02.toByte(), //   INPUT (Data,Var,Abs)
+
+        // Reserved byte
+        0x95.toByte(), 0x01.toByte(), //   REPORT_COUNT (1)
+        0x75.toByte(), 0x08.toByte(), //   REPORT_SIZE (8)
+        0x81.toByte(), 0x01.toByte(), //   INPUT (Cnst,Var,Abs)
+
+        // 6 simultaneous keycode array bytes (0x00..0xFF)
+        0x95.toByte(), 0x06.toByte(), //   REPORT_COUNT (6)
+        0x75.toByte(), 0x08.toByte(), //   REPORT_SIZE (8)
+        0x15.toByte(), 0x00.toByte(), //   LOGICAL_MINIMUM (0)
+        0x26.toByte(), 0xFF.toByte(), 0x00.toByte(), // LOGICAL_MAXIMUM (255)
+        0x05.toByte(), 0x07.toByte(), //   USAGE_PAGE (Keyboard/Keypad)
+        0x19.toByte(), 0x00.toByte(), //   USAGE_MINIMUM (0)
+        0x2A.toByte(), 0xFF.toByte(), 0x00.toByte(), // USAGE_MAXIMUM (255)
+        0x81.toByte(), 0x00.toByte(), //   INPUT (Data,Array,Abs)
+        0xC0.toByte(),                // END_COLLECTION
+
+        // =========================================================================
+        // Report ID 4: Consumer Control / TV Remote & Media (2 bytes)
+        // =========================================================================
+        0x05.toByte(), 0x0C.toByte(), // USAGE_PAGE (Consumer)
+        0x09.toByte(), 0x01.toByte(), // USAGE (Consumer Control)
+        0xA1.toByte(), 0x01.toByte(), // COLLECTION (Application)
+        0x85.toByte(), REPORT_ID_CONSUMER.toByte(), // REPORT_ID (4)
+        0x15.toByte(), 0x00.toByte(), //   LOGICAL_MINIMUM (0)
+        0x26.toByte(), 0xFF.toByte(), 0x03.toByte(), // LOGICAL_MAXIMUM (0x03FF)
+        0x19.toByte(), 0x00.toByte(), //   USAGE_MINIMUM (0)
+        0x2A.toByte(), 0xFF.toByte(), 0x03.toByte(), // USAGE_MAXIMUM (0x03FF)
+        0x75.toByte(), 0x10.toByte(), //   REPORT_SIZE (16)
+        0x95.toByte(), 0x01.toByte(), //   REPORT_COUNT (1)
+        0x81.toByte(), 0x00.toByte(), //   INPUT (Data,Array,Abs)
         0xC0.toByte(),                // END_COLLECTION
     )
 
     /**
-     * Encodes [state] into the 9-byte Bluetooth HID Input Report payload [out].
+     * Encodes [state] into the 9-byte Gamepad Input Report payload (Report ID 1).
      */
     fun encodeInputReport(
         state: GamepadState,
         mappingProfile: ButtonMappingProfile = ButtonMappingProfile.ANDROID_LINUX_STANDARD,
         analogTriggersEnabled: Boolean = true,
         deadzone: Float = 0.08f,
-        out: ByteArray = ByteArray(REPORT_SIZE_BYTES),
+        out: ByteArray = ByteArray(GAMEPAD_REPORT_SIZE),
     ): ByteArray {
-        require(out.size >= REPORT_SIZE_BYTES) {
-            "HID report buffer must be at least $REPORT_SIZE_BYTES bytes"
+        require(out.size >= GAMEPAD_REPORT_SIZE) {
+            "Gamepad report buffer must be at least $GAMEPAD_REPORT_SIZE bytes"
         }
 
         val wireButtons = mappingProfile.encodeButtonsMask(state.buttonsMask)
@@ -131,15 +239,63 @@ object HidReportDescriptor {
     }
 
     /**
+     * Encodes Mouse Input Report payload (Report ID 2, 4 bytes).
+     */
+    fun encodeMouseReport(
+        buttonsMask: Int,
+        dx: Int,
+        dy: Int,
+        wheel: Int = 0,
+        out: ByteArray = ByteArray(MOUSE_REPORT_SIZE),
+    ): ByteArray {
+        require(out.size >= MOUSE_REPORT_SIZE) {
+            "Mouse report buffer must be at least $MOUSE_REPORT_SIZE bytes"
+        }
+        out[0] = (buttonsMask and 0x07).toByte()
+        out[1] = dx.coerceIn(-127, 127).toByte()
+        out[2] = dy.coerceIn(-127, 127).toByte()
+        out[3] = wheel.coerceIn(-127, 127).toByte()
+        return out
+    }
+
+    /**
+     * Encodes standard 8-byte Boot-Compatible Keyboard Input Report payload (Report ID 3).
+     */
+    fun encodeKeyboardReport(
+        modifiers: Int = HidModifiers.NONE,
+        keycodes: ByteArray = ByteArray(0),
+        out: ByteArray = ByteArray(KEYBOARD_REPORT_SIZE),
+    ): ByteArray {
+        require(out.size >= KEYBOARD_REPORT_SIZE) {
+            "Keyboard report buffer must be at least $KEYBOARD_REPORT_SIZE bytes"
+        }
+        out[0] = (modifiers and 0xFF).toByte()
+        out[1] = 0x00 // reserved byte
+        val count = minOf(keycodes.size, 6)
+        for (i in 0 until 6) {
+            out[2 + i] = if (i < count) keycodes[i] else 0x00
+        }
+        return out
+    }
+
+    /**
+     * Encodes 2-byte Consumer Control Input Report payload (Report ID 4, little-endian uint16).
+     */
+    fun encodeConsumerReport(
+        usage: Int,
+        out: ByteArray = ByteArray(CONSUMER_REPORT_SIZE),
+    ): ByteArray {
+        require(out.size >= CONSUMER_REPORT_SIZE) {
+            "Consumer report buffer must be at least $CONSUMER_REPORT_SIZE bytes"
+        }
+        val clamped = usage.coerceIn(0, 0x03FF)
+        out[0] = (clamped and 0xFF).toByte()
+        out[1] = ((clamped ushr 8) and 0xFF).toByte()
+        return out
+    }
+
+    /**
      * Encodes [state] into the 14-byte Wi-Fi UDP packet shared with `/pc-server/gamepad_server.py`.
-     * Format (`<2sBHHBbbbbBB`):
-     *   0..1  : magic "GP"
-     *   2     : protocol version (1)
-     *   3..4  : uint16 little-endian sequence number
-     *   5..6  : uint16 little-endian buttons bitmask (canonical ANDROID_LINUX_STANDARD layout)
-     *   7     : uint8 hat switch (0..7 or 8 = neutral)
-     *   8..11 : int8 lx, ly, rx, ry (-127..127)
-     *   12..13: uint8 lt, rt (0..255)
      */
     fun encodeUdpPacket(
         state: GamepadState,
