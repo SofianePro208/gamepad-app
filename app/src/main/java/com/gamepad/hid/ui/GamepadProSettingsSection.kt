@@ -33,12 +33,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.hid.GamepadSettings
+import com.gamepad.hid.R
 import com.gamepad.hid.hid.ControlId
+import com.gamepad.hid.hid.EdgeMistouchGuard
 import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadMacro
@@ -75,6 +78,7 @@ fun GamepadProSettingsCard(
     onMirrorLayoutChange: (Boolean) -> Unit,
     onVolumeKeyMappingChange: (VolumeKeyMapping) -> Unit,
     onFloatingSticksChange: (Boolean) -> Unit,
+    onEdgeGuardMarginChange: (Int) -> Unit,
     onSensitivityCurveChange: (Float) -> Unit,
     onGyroStickModeChange: (GyroStickMode) -> Unit,
     onGyroSensitivityChange: (Float) -> Unit,
@@ -100,7 +104,7 @@ fun GamepadProSettingsCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "GAMEPAD PRO",
+            text = stringResource(R.string.pro_section_title),
             color = OledColors.White,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -118,7 +122,7 @@ fun GamepadProSettingsCard(
                 contentColor = OledColors.White,
             ),
         ) {
-            Text("Edit Layout (Drag / Pinch / Hide)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.pro_edit_layout), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
 
         Row(
@@ -129,7 +133,7 @@ fun GamepadProSettingsCard(
         ) {
             GamepadPresets.ALL.forEach { preset ->
                 ProChip(
-                    label = preset.name,
+                    label = localizedPresetName(preset.name),
                     selected = layoutProfile.name.equals(preset.name, ignoreCase = true),
                     onClick = { onSelectLayoutProfile(preset) },
                 )
@@ -138,7 +142,7 @@ fun GamepadProSettingsCard(
 
         if (customProfiles.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Custom Profiles", color = OledColors.TextSecondary, fontSize = 10.sp)
+                Text(stringResource(R.string.pro_custom_profiles), color = OledColors.TextSecondary, fontSize = 10.sp)
                 customProfiles.forEach { custom ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -151,7 +155,7 @@ fun GamepadProSettingsCard(
                             onClick = { onSelectLayoutProfile(custom) },
                         )
                         Text(
-                            text = "Delete",
+                            text = stringResource(R.string.btn_delete),
                             color = OledColors.StatusError,
                             fontSize = 10.sp,
                             modifier = Modifier
@@ -171,7 +175,7 @@ fun GamepadProSettingsCard(
             OutlinedTextField(
                 value = customNameInput,
                 onValueChange = { customNameInput = it.take(18) },
-                label = { Text("Save Profile Name", fontSize = 10.sp) },
+                label = { Text(stringResource(R.string.pro_save_profile_label), fontSize = 10.sp) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = OledColors.White,
@@ -185,7 +189,7 @@ fun GamepadProSettingsCard(
                 modifier = Modifier.weight(1f),
             )
             ProChip(
-                label = "Save",
+                label = stringResource(R.string.btn_save),
                 selected = false,
                 onClick = {
                     onSaveCustomProfile(customNameInput)
@@ -195,8 +199,8 @@ fun GamepadProSettingsCard(
         }
 
         ProToggleRow(
-            title = "Mirror / Left-Handed Layout",
-            subtitle = "Flips controls horizontally across screen",
+            title = stringResource(R.string.pro_mirror_layout),
+            subtitle = stringResource(R.string.pro_mirror_layout_sub),
             checked = settings.mirrorLayout,
             onCheckedChange = onMirrorLayoutChange,
         )
@@ -204,37 +208,71 @@ fun GamepadProSettingsCard(
         HorizontalDivider(color = OledColors.OutlineSubtle)
 
         // 2. Physical Volume Buttons
-        Text("Volume Buttons Mapping", color = OledColors.White, fontSize = 12.sp)
+        Text(stringResource(R.string.pro_vol_mapping), color = OledColors.White, fontSize = 12.sp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             VolumeKeyMapping.entries.forEach { mapping ->
+                val labelRes = when (mapping) {
+                    VolumeKeyMapping.OFF -> R.string.pro_vol_off
+                    VolumeKeyMapping.BUMPERS -> R.string.pro_vol_bumpers
+                    VolumeKeyMapping.TRIGGERS -> R.string.pro_vol_triggers
+                }
                 ProChip(
-                    label = mapping.label,
+                    label = stringResource(labelRes),
                     selected = mapping == settings.volumeKeyMapping,
                     onClick = { onVolumeKeyMappingChange(mapping) },
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-        Text(settings.volumeKeyMapping.hint, color = OledColors.TextSecondary, fontSize = 10.sp)
+        val volHintRes = when (settings.volumeKeyMapping) {
+            VolumeKeyMapping.OFF -> R.string.pro_vol_hint_off
+            VolumeKeyMapping.BUMPERS -> R.string.pro_vol_hint_bumpers
+            VolumeKeyMapping.TRIGGERS -> R.string.pro_vol_hint_triggers
+        }
+        Text(stringResource(volHintRes), color = OledColors.TextSecondary, fontSize = 10.sp)
 
         HorizontalDivider(color = OledColors.OutlineSubtle)
 
-        // 3. Floating Analog Sticks & Sensitivity Curve
+        // 3. Floating Analog Sticks, Edge Mistouch Guard & Sensitivity Curve
         ProToggleRow(
-            title = "Floating Analog Sticks",
-            subtitle = "Stick spawns where thumb touches lower zone",
+            title = stringResource(R.string.pro_floating_sticks),
+            subtitle = stringResource(R.string.pro_floating_sticks_sub),
             checked = settings.floatingSticks,
             onCheckedChange = onFloatingSticksChange,
         )
 
         Column {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Stick Sensitivity Curve", color = OledColors.White, fontSize = 12.sp)
+                Text(stringResource(R.string.edge_guard_title), color = OledColors.White, fontSize = 12.sp)
                 Text(
-                    text = "${"%.2f".format(settings.sensitivityCurve)} (${curveLabel(settings.sensitivityCurve)})",
+                    text = "${settings.edgeGuardMarginDp} dp",
+                    color = OledColors.TextSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Slider(
+                value = settings.edgeGuardMarginDp.toFloat(),
+                onValueChange = { onEdgeGuardMarginChange(it.toInt()) },
+                valueRange = EdgeMistouchGuard.MIN_MARGIN_DP.toFloat()..EdgeMistouchGuard.MAX_MARGIN_DP.toFloat(),
+                colors = proSliderColors(),
+            )
+            Text(stringResource(R.string.edge_guard_sub), color = OledColors.TextSecondary, fontSize = 10.sp)
+        }
+
+        Column {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.pro_sens_curve), color = OledColors.White, fontSize = 12.sp)
+                val curveRes = when {
+                    settings.sensitivityCurve < 0.9f -> R.string.pro_curve_fast
+                    settings.sensitivityCurve > 1.15f -> R.string.pro_curve_precise
+                    else -> R.string.pro_curve_linear
+                }
+                Text(
+                    text = "${"%.2f".format(settings.sensitivityCurve)} (${stringResource(curveRes)})",
                     color = OledColors.TextSecondary,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
@@ -251,14 +289,19 @@ fun GamepadProSettingsCard(
         HorizontalDivider(color = OledColors.OutlineSubtle)
 
         // 4. Gyroscope Steering & Aiming
-        Text("Gyro Steering / Aiming", color = OledColors.White, fontSize = 12.sp)
+        Text(stringResource(R.string.pro_gyro_title), color = OledColors.White, fontSize = 12.sp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             GyroStickMode.entries.forEach { mode ->
+                val modeRes = when (mode) {
+                    GyroStickMode.OFF -> R.string.pro_gyro_off
+                    GyroStickMode.STEERING -> R.string.pro_gyro_steering
+                    GyroStickMode.AIMING -> R.string.pro_gyro_aiming
+                }
                 ProChip(
-                    label = mode.label,
+                    label = stringResource(modeRes),
                     selected = mode == settings.gyroStickMode,
                     onClick = { onGyroStickModeChange(mode) },
                     modifier = Modifier.weight(1f),
@@ -268,7 +311,7 @@ fun GamepadProSettingsCard(
         if (settings.gyroStickMode != GyroStickMode.OFF) {
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Gyro Sensitivity", color = OledColors.White, fontSize = 12.sp)
+                    Text(stringResource(R.string.pro_gyro_sens), color = OledColors.White, fontSize = 12.sp)
                     Text(
                         text = "${"%.1f".format(settings.gyroSensitivity)}x",
                         color = OledColors.TextSecondary,
@@ -284,8 +327,8 @@ fun GamepadProSettingsCard(
                 )
             }
             ProToggleRow(
-                title = "Active only while holding LT",
-                subtitle = "Great for ADS gyro aiming & brake-assist steering",
+                title = stringResource(R.string.pro_gyro_lt_only),
+                subtitle = stringResource(R.string.pro_gyro_lt_only_sub),
                 checked = settings.gyroOnlyWhileLtHeld,
                 onCheckedChange = onGyroOnlyWhileLtChange,
             )
@@ -295,22 +338,22 @@ fun GamepadProSettingsCard(
 
         // 5. Trigger Hold & Turbo
         ProToggleRow(
-            title = "Trigger Hold (Double-Tap Lock)",
-            subtitle = "Double-tap LT/RT to lock on; tap once to unlock",
+            title = stringResource(R.string.pro_trigger_hold),
+            subtitle = stringResource(R.string.pro_trigger_hold_sub),
             checked = settings.triggerHoldEnabled,
             onCheckedChange = onTriggerHoldChange,
         )
 
         ProToggleRow(
-            title = "Turbo Mode",
-            subtitle = "Pulses assigned held buttons automatically",
+            title = stringResource(R.string.pro_turbo),
+            subtitle = stringResource(R.string.pro_turbo_sub),
             checked = settings.turboEnabled,
             onCheckedChange = onTurboEnabledChange,
         )
         if (settings.turboEnabled) {
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Turbo Rate", color = OledColors.White, fontSize = 12.sp)
+                    Text(stringResource(R.string.pro_turbo_rate), color = OledColors.White, fontSize = 12.sp)
                     Text(
                         text = "${settings.turboRateHz} Hz",
                         color = OledColors.TextSecondary,
@@ -345,7 +388,7 @@ fun GamepadProSettingsCard(
         HorizontalDivider(color = OledColors.OutlineSubtle)
 
         // 6. Programmable Floating Macro Buttons (M1, M2)
-        Text("Floating Macros (Hidden by Default)", color = OledColors.White, fontSize = 12.sp)
+        Text(stringResource(R.string.pro_macros), color = OledColors.White, fontSize = 12.sp)
         MacroSlotRow(
             slot = 1,
             macro = macro1,
@@ -367,8 +410,8 @@ fun GamepadProSettingsCard(
 
         // 7. Wi-Fi XInput Rumble Feedback
         ProToggleRow(
-            title = "Real Game Rumble (Wi-Fi Mode)",
-            subtitle = "Proportional vibration from PC XInput motors",
+            title = stringResource(R.string.pro_rumble),
+            subtitle = stringResource(R.string.pro_rumble_sub),
             checked = settings.rumbleEnabled,
             onCheckedChange = onRumbleEnabledChange,
         )
@@ -393,15 +436,19 @@ private fun MacroSlotRow(
         Column(modifier = Modifier.weight(1f)) {
             Text("M$slot", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                text = if (macro.steps.isEmpty()) "Empty" else "${macro.steps.size} steps • ${macro.totalDurationMs()} ms",
+                text = if (macro.steps.isEmpty()) {
+                    stringResource(R.string.pro_macro_empty)
+                } else {
+                    stringResource(R.string.pro_macro_stats, macro.steps.size, macro.totalDurationMs())
+                },
                 color = OledColors.TextSecondary,
                 fontSize = 10.sp,
             )
         }
-        ProChip(label = if (visible) "Hide" else "Show", selected = visible, onClick = onToggleVisible)
-        ProChip(label = "Rec", selected = false, onClick = onRecord)
+        ProChip(label = stringResource(if (visible) R.string.btn_hide else R.string.btn_show), selected = visible, onClick = onToggleVisible)
+        ProChip(label = stringResource(R.string.btn_rec), selected = false, onClick = onRecord)
         if (macro.steps.isNotEmpty()) {
-            ProChip(label = "Clear", selected = false, onClick = onClear)
+            ProChip(label = stringResource(R.string.btn_clear), selected = false, onClick = onClear)
         }
     }
 }
@@ -472,9 +519,3 @@ private fun proSliderColors() = SliderDefaults.colors(
     activeTrackColor = OledColors.White,
     inactiveTrackColor = OledColors.OutlineSubtle,
 )
-
-private fun curveLabel(curve: Float): String = when {
-    curve < 0.9f -> "Fast"
-    curve > 1.15f -> "Precise"
-    else -> "Linear"
-}

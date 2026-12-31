@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">يد التحكم HID</string>
+
+    <!-- Modes -->
+    <string name="mode_gamepad">يد تحكم</string>
+    <string name="mode_remote">ريموت</string>
+    <string name="mode_mouse">ماوس</string>
+    <string name="mode_keyboard">كيبورد</string>
+    <string name="mode_presenter">عرض</string>
+
+    <!-- Orientation & Connection Modes -->
+    <string name="orient_auto">تلقائي</string>
+    <string name="orient_landscape">أفقي</string>
+    <string name="orient_portrait">عمودي</string>
+    <string name="conn_bluetooth">بلوتوث HID</string>
+    <string name="conn_udp">واي فاي XInput</string>
+    <string name="conn_both">كلاهما</string>
+
+    <!-- Language -->
+    <string name="lang_section_title">اللغة</string>
+    <string name="lang_system">النظام</string>
+    <string name="lang_arabic">العربية</string>
+    <string name="lang_english">English</string>
+    <string name="lang_hint">تبديل فوري للواجهة. تبقى أزرار اللعب ثابتة من اليسار لليمين ما لم تُفعّل وضع المرآة.</string>
+
+    <!-- Quick Device Switcher -->
+    <string name="quick_hosts_title">تبديل سريع للأجهزة</string>
+    <string name="quick_hosts_none">اضغط للاقتران</string>
+    <string name="quick_hosts_empty">لا توجد أجهزة مقترنة بعد. افتح الإعدادات لإظهار الهاتف واقرن التلفاز أو الكمبيوتر.</string>
+    <string name="quick_hosts_open_settings">فتح إعدادات البلوتوث</string>
+
+    <!-- Drawer Header & Sections -->
+    <string name="settings_title">إعدادات وحدة التحكم</string>
+    <string name="active_mode_title">الوضع النشط</string>
+    <string name="bt_section_title">بلوتوث HID</string>
+    <string name="bt_no_adapter">لم يتم العثور على محوّل بلوتوث.</string>
+    <string name="bt_grant_perms">منح أذونات البلوتوث</string>
+    <string name="bt_enable">تشغيل البلوتوث</string>
+    <string name="bt_discoverable">مرئي للجميع</string>
+    <string name="bt_discoverable_5m">إظهار (5 دقائق)</string>
+    <string name="bt_scan_start">بحث قريب</string>
+    <string name="bt_scan_stop">إيقاف البحث</string>
+    <string name="bt_disconnect">قطع</string>
+    <string name="bt_disconnect_name">قطع الاتصال عن %1$s</string>
+    <string name="bt_connect">اتصال</string>
+    <string name="bt_pair">اقتران</string>
+    <string name="bt_paired_hosts">الأجهزة المقترنة (%1$d)</string>
+    <string name="bt_paired_hint">اضغط «إظهار»، ثم اقترن بـ \"Wireless HID Controller\" من التلفاز أو الكمبيوتر.</string>
+    <string name="bt_scanning">جاري البحث…</string>
+    <string name="bt_nearby">أجهزة قريبة</string>
+    <string name="bt_auto_reconnect">إعادة الاتصال التلقائي</string>
+    <string name="bt_auto_reconnect_sub">الاتصال بآخر جهاز تلقائيًا عند فتح التطبيق</string>
+    <string name="bt_reports_stats">%1$d Hz • تم إرسال %2$d تقرير</string>
+
+    <!-- UDP Section -->
+    <string name="udp_section_title">واي فاي XINPUT (كمبيوتر UDP)</string>
+    <string name="udp_stats">%1$d Hz • تم إرسال %2$d حزمة</string>
+    <string name="udp_pc_ip">IP الكمبيوتر</string>
+    <string name="udp_port">المنفذ</string>
+    <string name="udp_start">اتصال بالكمبيوتر (XInput)</string>
+    <string name="udp_stop">إيقاف بث UDP</string>
+    <string name="udp_hint">شغّل pc-server/gamepad_server.py على ويندوز مع تثبيت ViGEmBus.</string>
+
+    <!-- Wake-on-LAN -->
+    <string name="wol_section_title">تشغيل عبر الشبكة (WoL)</string>
+    <string name="wol_subtitle">أرسل حزمة Wake-on-LAN القياسية عبر واي فاي لتشغيل الكمبيوتر.</string>
+    <string name="wol_pc_name">اسم الكمبيوتر</string>
+    <string name="wol_mac_label">عنوان MAC</string>
+    <string name="wol_broadcast_ip">عنوان البث</string>
+    <string name="wol_port">المنفذ</string>
+    <string name="wol_add_pc">حفظ الكمبيوتر</string>
+    <string name="wol_wake_btn">تشغيل</string>
+    <string name="wol_invalid_mac">أدخل عنوان MAC صحيح (مثال: AA:BB:CC:DD:EE:FF)</string>
+    <string name="wol_sent">تم إرسال حزمة التشغيل إلى %1$s</string>
+    <string name="wol_failed">تعذّر تشغيل %1$s: %2$s</string>
+
+    <!-- OLED Protection & Edge Guard -->
+    <string name="oled_protection_title">إطفاء OLED التلقائي</string>
+    <string name="oled_protection_sub">تعتيم أسود كامل بعد الخمول في الريموت والماوس والعرض. لمسة واحدة للإيقاظ.</string>
+    <string name="oled_timeout_off">إيقاف</string>
+    <string name="oled_timeout_30s">30ث</string>
+    <string name="oled_timeout_60s">60ث</string>
+    <string name="oled_tap_to_wake">البلوتوث متصل • المس للإيقاظ</string>
+    <string name="edge_guard_title">حماية الحواف من اللمس</string>
+    <string name="edge_guard_sub">تجاهل لمسات راحة اليد العرضية على حواف الشاشة</string>
+
+    <!-- Productivity & Presenter Settings -->
+    <string name="prod_section_title">الإنتاجية والعرض</string>
+    <string name="prod_key_delay">تأخير مفاتيح اللصق والصوت</string>
+    <string name="prod_key_delay_sub">ارفع القيمة إذا سقطت حروف أثناء اللصق على التلفاز أو الكمبيوتر.</string>
+    <string name="prod_presenter_vol">أزرار الصوت في العرض</string>
+    <string name="prod_presenter_vol_sub">رفع = الشريحة التالية • خفض = الشريحة السابقة</string>
+    <string name="prod_custom_slots">اختصارات مخصّصة (1–3)</string>
+    <string name="prod_slot_label">الاسم</string>
+    <string name="prod_slot_key">المفتاح</string>
+    <string name="prod_save_slot">حفظ الخانة %1$d</string>
+
+    <!-- Gamepad Pro Settings -->
+    <string name="pro_section_title">ميزات اللعب المتقدمة</string>
+    <string name="pro_edit_layout">تعديل الأزرار (سحب / تكبير / إخفاء)</string>
+    <string name="pro_custom_profiles">ملفات مخصّصة</string>
+    <string name="pro_save_profile_label">اسم الملف للحفظ</string>
+    <string name="pro_mirror_layout">عكس التخطيط / لليد اليسرى</string>
+    <string name="pro_mirror_layout_sub">يعكس أماكن الأزرار أفقيًا على الشاشة</string>
+    <string name="pro_vol_mapping">تخصيص أزرار الصوت</string>
+    <string name="pro_vol_off">إيقاف</string>
+    <string name="pro_vol_bumpers">LB / RB</string>
+    <string name="pro_vol_triggers">LT / RT</string>
+    <string name="pro_vol_hint_off">أزرار الصوت تعمل بشكل طبيعي</string>
+    <string name="pro_vol_hint_bumpers">خفض ← LB • رفع ← RB</string>
+    <string name="pro_vol_hint_triggers">خفض ← LT • رفع ← RT</string>
+    <string name="pro_floating_sticks">عصا تحكم عائمة</string>
+    <string name="pro_floating_sticks_sub">تظهر العصا عند موضع لمس الإبهام أسفل الشاشة</string>
+    <string name="pro_sens_curve">منحنى حساسية العصا</string>
+    <string name="pro_curve_fast">سريع</string>
+    <string name="pro_curve_linear">خطي</string>
+    <string name="pro_curve_precise">دقيق</string>
+    <string name="pro_gyro_title">التوجيه والتصويب بالجيروسكوب</string>
+    <string name="pro_gyro_off">معطّل</string>
+    <string name="pro_gyro_steering">توجيه (L-X)</string>
+    <string name="pro_gyro_aiming">تصويب (R-X/Y)</string>
+    <string name="pro_gyro_sens">حساسية الجيروسكوب</string>
+    <string name="pro_gyro_lt_only">تفعيل أثناء الضغط على LT فقط</string>
+    <string name="pro_gyro_lt_only_sub">مناسب للتصويب أو الفرملة المساعدة</string>
+    <string name="pro_trigger_hold">قفل الزناد (نقر مزدوج)</string>
+    <string name="pro_trigger_hold_sub">انقر مرتين على LT/RT للقفل، ومرة للإلغاء</string>
+    <string name="pro_turbo">وضع التيربو</string>
+    <string name="pro_turbo_sub">ضغط متكرر تلقائي للأزرار المحددة</string>
+    <string name="pro_turbo_rate">سرعة التيربو</string>
+    <string name="pro_macros">أزرار ماكرو عائمة (مخفية افتراضيًا)</string>
+    <string name="pro_macro_empty">فارغ</string>
+    <string name="pro_macro_stats">%1$d خطوة • %2$d مللي ث</string>
+    <string name="pro_rumble">اهتزاز الألعاب الحقيقي (واي فاي)</string>
+    <string name="pro_rumble_sub">اهتزاز متناسب من محركات XInput على الكمبيوتر</string>
+    <string name="rec_macro_banner">تسجيل M%1$d • المس للإيقاف</string>
+
+    <!-- Layout Presets -->
+    <string name="preset_default">افتراضي</string>
+    <string name="preset_football">كرة قدم</string>
+    <string name="preset_racing">سباقات</string>
+    <string name="preset_retro">ريترو</string>
+
+    <!-- Controller Tuning -->
+    <string name="tuning_section_title">ضبط وحدة التحكم</string>
+    <string name="tuning_orientation">اتجاه الشاشة</string>
+    <string name="tuning_orientation_sub">التلقائي يثبّت الأفقي في اللعب والعمودي في الريموت والماوس والكيبورد والعرض.</string>
+    <string name="tuning_remote_back">زر الرجوع يرسل Escape</string>
+    <string name="tuning_remote_back_sub">إيقاف: رجوع النظام (0x0224) • تشغيل: مفتاح Esc (0x29)</string>
+    <string name="tuning_mouse_sens">حساسية الماوس والماوس الهوائي</string>
+    <string name="tuning_button_profile">خريطة أزرار يد التحكم</string>
+    <string name="profile_standard_name">قياسي (أندرويد TV / لينكس / PC)</string>
+    <string name="profile_standard_desc">يطابق Generic.kl / BTN_GAMEPAD (يتخطى C و Z)</string>
+    <string name="profile_compact_name">مدمج 1–13 (DirectInput القديم)</string>
+    <string name="profile_compact_desc">يرتّب الأزرار بالتسلسل في البتات 0..12</string>
+    <string name="tuning_analog_triggers">محاور الزناد التناظرية</string>
+    <string name="tuning_analog_triggers_sub">تشغيل: محاور + أزرار • إيقاف: أزرار رقمية فقط</string>
+    <string name="tuning_haptics">الاستجابة اللمسية</string>
+    <string name="tuning_haptics_sub">اهتزاز خفيف عند ضغط الأزرار والمفاتيح</string>
+    <string name="tuning_deadzone">المنطقة الميتة للعصا</string>
+    <string name="tuning_debug">مراقب تقارير HID</string>
+    <string name="tuning_debug_sub">يعرض البيانات الخام للمعرّفات 1–4</string>
+
+    <!-- Layout Editor Toolbar -->
+    <string name="editor_title">تعديل التخطيط</string>
+    <string name="editor_mirror">مرآة</string>
+    <string name="editor_mirrored">معكوس</string>
+    <string name="editor_hint">المس أي زر لتحديده، اسحب لتحريكه، وقرّب بإصبعين لتغيير حجمه.</string>
+
+    <!-- Common Actions -->
+    <string name="btn_save">حفظ</string>
+    <string name="btn_delete">حذف</string>
+    <string name="btn_reset">إعادة</string>
+    <string name="btn_done">تم</string>
+    <string name="btn_hide">إخفاء</string>
+    <string name="btn_show">إظهار</string>
+    <string name="btn_rec">تسجيل</string>
+    <string name="btn_clear">مسح</string>
+
+    <!-- Portrait Mode Labels -->
+    <string name="remote_title">ريموت التلفاز</string>
+    <string name="remote_ok">موافق</string>
+    <string name="remote_back">رجوع</string>
+    <string name="remote_esc">ESC</string>
+    <string name="remote_home">الرئيسية</string>
+    <string name="remote_menu">القائمة</string>
+
+    <string name="mouse_air_na">الهوائي غير متاح</string>
+    <string name="mouse_air_on">الماوس الهوائي مفعّل</string>
+    <string name="mouse_air_off">ماوس هوائي</string>
+    <string name="mouse_dragging">جاري السحب</string>
+    <string name="mouse_hint">إصبع: حركة/نقر • إصبعان: نقر أيمن/تمرير • نقر مزدوج+تثبيت: سحب</string>
+    <string name="mouse_left">يسار</string>
+    <string name="mouse_mid">أوسط</string>
+    <string name="mouse_right">يمين</string>
+
+    <string name="kb_title">كيبورد HID (US-QWERTY)</string>
+    <string name="kb_clear">مسح</string>
+    <string name="kb_placeholder">ابدأ بالكتابة أو ألصق الحافظة أو استخدم الصوت…</string>
+    <string name="kb_tap_hint">المس للكتابة المباشرة…</string>
+
+    <string name="quick_paste">لصق</string>
+    <string name="quick_voice">صوت</string>
+    <string name="sc_lock_pc">قفل PC</string>
+    <string name="sc_shot">لقطة</string>
+    <string name="sc_sys_mute">كتم</string>
+    <string name="sc_mic_mute">مايك</string>
+
+    <string name="presenter_countdown">مؤقّت</string>
+    <string name="presenter_stopwatch">ساعة إيقاف</string>
+    <string name="presenter_ptr">مؤشر</string>
+    <string name="presenter_ptr_on">مؤشر مفعّل</string>
+    <string name="presenter_next">الشريحة التالية</string>
+    <string name="presenter_prev">السابقة</string>
+    <string name="presenter_start">F5 بدء</string>
+    <string name="presenter_exit">ESC إنهاء</string>
+    <string name="presenter_black">شاشة سوداء (B)</string>
+
+    <!-- Toasts / Feedback / Content Descriptions -->
+    <string name="toast_clipboard_empty">الحافظة فارغة</string>
+    <string name="toast_pasted_chars">تم لصق %1$d حرف عبر HID</string>
+    <string name="toast_no_ascii">لا توجد أحرف ASCII قابلة للطباعة في الحافظة</string>
+    <string name="toast_voice_chars">صوت ← HID (%1$d حرف)</string>
+    <string name="toast_voice_prompt">تحدّث للكتابة عبر بلوتوث HID</string>
+    <string name="toast_no_speech">خدمة التعرّف على الصوت غير متاحة على الجهاز</string>
+    <string name="cd_close_settings">إغلاق الإعدادات</string>
+    <string name="cd_open_settings">فتح الإعدادات والاقتران</string>
+    <string name="cd_switch_mode">تبديل وضع التحكم</string>
+</resources>

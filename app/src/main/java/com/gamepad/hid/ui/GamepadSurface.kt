@@ -34,10 +34,12 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.ControlPlacement
 import com.gamepad.hid.hid.DpadDirection
+import com.gamepad.hid.hid.EdgeMistouchGuard
 import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadPresets
@@ -74,6 +76,7 @@ fun GamepadSurface(
     layoutProfile: GamepadLayoutProfile = GamepadPresets.DEFAULT,
     mirrorLayout: Boolean = false,
     floatingSticks: Boolean = false,
+    edgeGuardMarginDp: Int = 0,
     triggerHoldEnabled: Boolean = false,
     ltLocked: Boolean = false,
     rtLocked: Boolean = false,
@@ -97,6 +100,7 @@ fun GamepadSurface(
     val curHaptics by rememberUpdatedState(hapticsEnabled)
     val curTouchEnabled by rememberUpdatedState(touchEnabled)
     val curFloatingSticks by rememberUpdatedState(floatingSticks)
+    val curEdgeGuardPx by rememberUpdatedState(with(density) { edgeGuardMarginDp.coerceIn(0, 36).dp.toPx() })
     val curTriggerHold by rememberUpdatedState(triggerHoldEnabled)
     val curLtLocked by rememberUpdatedState(ltLocked)
     val curRtLocked by rememberUpdatedState(rtLocked)
@@ -358,6 +362,17 @@ fun GamepadSurface(
                                 val pos = change.position
                                 val existing = assignments[id]
                                 if (existing == null) {
+                                    if (curEdgeGuardPx > 0f &&
+                                        EdgeMistouchGuard.isInsideMargin(
+                                            x = pos.x,
+                                            y = pos.y,
+                                            width = activeLayout.width,
+                                            height = activeLayout.height,
+                                            marginPx = curEdgeGuardPx,
+                                        )
+                                    ) {
+                                        continue
+                                    }
                                     val resolved = hitTestInitialPointer(
                                         layout = activeLayout,
                                         pos = pos,
@@ -593,9 +608,18 @@ fun GamepadSurface(
                 )
             }
 
-            // Edit Layout Mode dashed selection rings
+            // Edit Layout Mode dashed selection rings & edge guard boundary preview
             if (editing) {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                if (curEdgeGuardPx > 0f) {
+                    val m = curEdgeGuardPx.coerceAtMost(minOf(layout.width, layout.height) * 0.25f)
+                    drawRect(
+                        color = OledColors.StatusWaiting.copy(alpha = 0.45f),
+                        topLeft = Offset(m, m),
+                        size = Size((layout.width - 2f * m).coerceAtLeast(0f), (layout.height - 2f * m).coerceAtLeast(0f)),
+                        style = Stroke(width = 1.5f, pathEffect = dash),
+                    )
+                }
                 for ((id, bounds) in layout.editBounds) {
                     val isSelected = id == selectedControl
                     drawCircle(

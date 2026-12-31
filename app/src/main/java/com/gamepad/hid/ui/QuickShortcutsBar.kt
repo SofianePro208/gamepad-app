@@ -24,9 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gamepad.hid.R
 import com.gamepad.hid.hid.CustomShortcut
 import com.gamepad.hid.hid.HidKeycodes
 import com.gamepad.hid.hid.HidModifiers
@@ -34,31 +36,40 @@ import com.gamepad.hid.hid.ProductivityShortcuts
 import com.gamepad.hid.ui.theme.OledColors
 
 private sealed interface QuickBarAction {
-    data class Key(val label: String, val modifiers: Int, val keycode: Byte) : QuickBarAction
-    data class Consumer(val label: String, val usage: Int) : QuickBarAction
+    data class Key(
+        val label: String,
+        val labelRes: Int? = null,
+        val modifiers: Int,
+        val keycode: Byte,
+    ) : QuickBarAction
+
+    data class Consumer(
+        val labelRes: Int,
+        val usage: Int,
+    ) : QuickBarAction
 }
 
 private val BUILT_IN_SHORTCUTS: List<QuickBarAction> = listOf(
-    QuickBarAction.Key("Lock PC", ProductivityShortcuts.LOCK_PC.modifiers, ProductivityShortcuts.LOCK_PC.keycode),
-    QuickBarAction.Key("Shot", ProductivityShortcuts.SCREENSHOT_SNIP.modifiers, ProductivityShortcuts.SCREENSHOT_SNIP.keycode),
-    QuickBarAction.Key("PrtSc", ProductivityShortcuts.PRINT_SCREEN.modifiers, ProductivityShortcuts.PRINT_SCREEN.keycode),
-    QuickBarAction.Key("Alt+Tab", ProductivityShortcuts.SWITCH_WINDOW.modifiers, ProductivityShortcuts.SWITCH_WINDOW.keycode),
-    QuickBarAction.Consumer("Sys Mute", ProductivityShortcuts.SYSTEM_MUTE_CONSUMER),
-    QuickBarAction.Key("Mic Mute", ProductivityShortcuts.MUTE_MIC.modifiers, ProductivityShortcuts.MUTE_MIC.keycode),
-    QuickBarAction.Key("Esc", HidModifiers.NONE, HidKeycodes.ESCAPE),
-    QuickBarAction.Key("Tab", HidModifiers.NONE, HidKeycodes.TAB),
-    QuickBarAction.Key("Win", HidModifiers.LEFT_GUI, HidKeycodes.NONE),
-    QuickBarAction.Key("Alt+Shift", HidModifiers.LEFT_ALT or HidModifiers.LEFT_SHIFT, HidKeycodes.NONE),
-    QuickBarAction.Key("Win+Space", HidModifiers.LEFT_GUI, HidKeycodes.SPACE),
-    QuickBarAction.Key("Ctrl+C", HidModifiers.LEFT_CTRL, HidKeycodes.C),
-    QuickBarAction.Key("Ctrl+V", HidModifiers.LEFT_CTRL, HidKeycodes.V),
-    QuickBarAction.Key("Ctrl+Z", HidModifiers.LEFT_CTRL, HidKeycodes.Z),
-    QuickBarAction.Key("Del", HidModifiers.NONE, HidKeycodes.DELETE),
-    QuickBarAction.Key("Alt+F4", HidModifiers.LEFT_ALT, HidKeycodes.F4),
-    QuickBarAction.Key("←", HidModifiers.NONE, HidKeycodes.LEFT_ARROW),
-    QuickBarAction.Key("↑", HidModifiers.NONE, HidKeycodes.UP_ARROW),
-    QuickBarAction.Key("↓", HidModifiers.NONE, HidKeycodes.DOWN_ARROW),
-    QuickBarAction.Key("→", HidModifiers.NONE, HidKeycodes.RIGHT_ARROW),
+    QuickBarAction.Key("Lock PC", R.string.sc_lock_pc, ProductivityShortcuts.LOCK_PC.modifiers, ProductivityShortcuts.LOCK_PC.keycode),
+    QuickBarAction.Key("Shot", R.string.sc_shot, ProductivityShortcuts.SCREENSHOT_SNIP.modifiers, ProductivityShortcuts.SCREENSHOT_SNIP.keycode),
+    QuickBarAction.Key("PrtSc", null, ProductivityShortcuts.PRINT_SCREEN.modifiers, ProductivityShortcuts.PRINT_SCREEN.keycode),
+    QuickBarAction.Key("Alt+Tab", null, ProductivityShortcuts.SWITCH_WINDOW.modifiers, ProductivityShortcuts.SWITCH_WINDOW.keycode),
+    QuickBarAction.Consumer(R.string.sc_sys_mute, ProductivityShortcuts.SYSTEM_MUTE_CONSUMER),
+    QuickBarAction.Key("Mic Mute", R.string.sc_mic_mute, ProductivityShortcuts.MUTE_MIC.modifiers, ProductivityShortcuts.MUTE_MIC.keycode),
+    QuickBarAction.Key("Esc", null, HidModifiers.NONE, HidKeycodes.ESCAPE),
+    QuickBarAction.Key("Tab", null, HidModifiers.NONE, HidKeycodes.TAB),
+    QuickBarAction.Key("Win", null, HidModifiers.LEFT_GUI, HidKeycodes.NONE),
+    QuickBarAction.Key("Alt+Shift", null, HidModifiers.LEFT_ALT or HidModifiers.LEFT_SHIFT, HidKeycodes.NONE),
+    QuickBarAction.Key("Win+Space", null, HidModifiers.LEFT_GUI, HidKeycodes.SPACE),
+    QuickBarAction.Key("Ctrl+C", null, HidModifiers.LEFT_CTRL, HidKeycodes.C),
+    QuickBarAction.Key("Ctrl+V", null, HidModifiers.LEFT_CTRL, HidKeycodes.V),
+    QuickBarAction.Key("Ctrl+Z", null, HidModifiers.LEFT_CTRL, HidKeycodes.Z),
+    QuickBarAction.Key("Del", null, HidModifiers.NONE, HidKeycodes.DELETE),
+    QuickBarAction.Key("Alt+F4", null, HidModifiers.LEFT_ALT, HidKeycodes.F4),
+    QuickBarAction.Key("←", null, HidModifiers.NONE, HidKeycodes.LEFT_ARROW),
+    QuickBarAction.Key("↑", null, HidModifiers.NONE, HidKeycodes.UP_ARROW),
+    QuickBarAction.Key("↓", null, HidModifiers.NONE, HidKeycodes.DOWN_ARROW),
+    QuickBarAction.Key("→", null, HidModifiers.NONE, HidKeycodes.RIGHT_ARROW),
 )
 
 /**
@@ -107,11 +118,11 @@ fun ProductivityToolsBar(
         ) {
             Icon(
                 imageVector = Icons.Outlined.ContentPaste,
-                contentDescription = "Paste Clipboard as HID keystrokes",
+                contentDescription = stringResource(R.string.quick_paste),
                 tint = OledColors.White,
                 modifier = Modifier.size(15.dp),
             )
-            Text("Paste", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.quick_paste), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 1-tap Voice-to-HID Speech Input
@@ -131,11 +142,11 @@ fun ProductivityToolsBar(
         ) {
             Icon(
                 imageVector = Icons.Outlined.Mic,
-                contentDescription = "Voice to HID typing",
+                contentDescription = stringResource(R.string.quick_voice),
                 tint = OledColors.White,
                 modifier = Modifier.size(16.dp),
             )
-            Text("Voice", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.quick_voice), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 3 user-customizable shortcut slots (highlighted subtly when configured)
@@ -167,8 +178,8 @@ fun ProductivityToolsBar(
         // Built-in PC / TV shortcuts
         for (action in BUILT_IN_SHORTCUTS) {
             val label = when (action) {
-                is QuickBarAction.Key -> action.label
-                is QuickBarAction.Consumer -> action.label
+                is QuickBarAction.Key -> action.labelRes?.let { stringResource(it) } ?: action.label
+                is QuickBarAction.Consumer -> stringResource(action.labelRes)
             }
             Box(
                 modifier = Modifier

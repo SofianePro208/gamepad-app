@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import android.view.Surface
@@ -54,9 +55,12 @@ import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,8 +69,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -75,8 +84,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gamepad.hid.bluetooth.BluetoothPermissions
 import com.gamepad.hid.bluetooth.HidConnectionState
+import com.gamepad.hid.bluetooth.RecentHostsStore
 import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.GamepadButton
+import com.gamepad.hid.hid.OledTimeout
 import com.gamepad.hid.hid.PresenterKeys
 import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.ui.ConnectionDrawerOverlay
@@ -84,16 +95,25 @@ import com.gamepad.hid.ui.GamepadSurface
 import com.gamepad.hid.ui.KeyboardModeScreen
 import com.gamepad.hid.ui.LayoutEditorToolbar
 import com.gamepad.hid.ui.MouseModeScreen
+import com.gamepad.hid.ui.OledBurnInOverlay
 import com.gamepad.hid.ui.PresenterModeScreen
+import com.gamepad.hid.ui.ProvideAppLocale
+import com.gamepad.hid.ui.QuickDeviceBar
+import com.gamepad.hid.ui.QuickDeviceSheetOverlay
 import com.gamepad.hid.ui.RemoteModeScreen
+import com.gamepad.hid.ui.localizedControllerModeLabel
 import com.gamepad.hid.ui.theme.GamepadTheme
 import com.gamepad.hid.ui.theme.OledColors
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val viewModel: GamepadViewModel by viewModels()
 
     @Volatile
     private var interceptVolumeKeys: Boolean = false
+
+    @Volatile
+    private var onUserActivitySignal: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -108,6 +128,7 @@ class MainActivity : ComponentActivity() {
                 GamepadApp(
                     viewModel = viewModel,
                     onInterceptVolumeKeysChanged = { interceptVolumeKeys = it },
+                    onRegisterUserActivityCallback = { cb -> onUserActivitySignal = cb },
                     onApplyOrientation = { orientation ->
                         if (requestedOrientation != orientation) {
                             requestedOrientation = orientation
@@ -152,6 +173,7 @@ class MainActivity : ComponentActivity() {
             if (settings.controllerMode == ControllerMode.PRESENTER && settings.presenterVolumeKeys) {
                 when (keyCode) {
                     KeyEvent.KEYCODE_VOLUME_UP -> {
+                        onUserActivitySignal?.invoke()
                         if (event == null || event.repeatCount == 0) {
                             viewModel.sendPresenterKey("Next Slide", PresenterKeys.NEXT_SLIDE)
                         }
@@ -159,6 +181,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        onUserActivitySignal?.invoke()
                         if (event == null || event.repeatCount == 0) {
                             viewModel.sendPresenterKey("Prev Slide", PresenterKeys.PREV_SLIDE)
                         }
@@ -264,12 +287,37 @@ class MainActivity : ComponentActivity() {
 private fun GamepadApp(
     viewModel: GamepadViewModel,
     onInterceptVolumeKeysChanged: (Boolean) -> Unit,
+    onRegisterUserActivityCallback: (() -> Unit) -> Unit,
+    onApplyOrientation: (Int) -> Unit,
+    onRequestEnableBluetooth: () -> Unit,
+    onRequestDiscoverable: () -> Unit,
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    ProvideAppLocale(language = settings.appLanguage) {
+        GamepadAppContent(
+            viewModel = viewModel,
+            settings = settings,
+            onInterceptVolumeKeysChanged = onInterceptVolumeKeysChanged,
+            onRegisterUserActivityCallback = onRegisterUserActivityCallback,
+            onApplyOrientation = onApplyOrientation,
+            onRequestEnableBluetooth = onRequestEnableBluetooth,
+            onRequestDiscoverable = onRequestDiscoverable,
+        )
+    }
+}
+
+@Composable
+private fun GamepadAppContent(
+    viewModel: GamepadViewModel,
+    settings: GamepadSettings,
+    onInterceptVolumeKeysChanged: (Boolean) -> Unit,
+    onRegisterUserActivityCallback: (() -> Unit) -> Unit,
     onApplyOrientation: (Int) -> Unit,
     onRequestEnableBluetooth: () -> Unit,
     onRequestDiscoverable: () -> Unit,
 ) {
     val context = LocalContext.current
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val btState by viewModel.bluetoothState.collectAsStateWithLifecycle()
     val udpState by viewModel.udpState.collectAsStateWithLifecycle()
     val layoutProfile by viewModel.layoutProfile.collectAsStateWithLifecycle()
@@ -277,6 +325,9 @@ private fun GamepadApp(
     val macro1 by viewModel.macro1.collectAsStateWithLifecycle()
     val macro2 by viewModel.macro2.collectAsStateWithLifecycle()
     val customShortcuts by viewModel.customShortcuts.collectAsStateWithLifecycle()
+    val recentHosts by viewModel.recentHosts.collectAsStateWithLifecycle()
+    val wolTargets by viewModel.wolTargets.collectAsStateWithLifecycle()
+    val wolStatusMessage by viewModel.wolStatusMessage.collectAsStateWithLifecycle()
     val recordingMacroSlot by viewModel.recordingMacroSlot.collectAsStateWithLifecycle()
     val ltLocked by viewModel.ltLocked.collectAsStateWithLifecycle()
     val rtLocked by viewModel.rtLocked.collectAsStateWithLifecycle()
@@ -284,23 +335,65 @@ private fun GamepadApp(
     val lastKeyboardFeedback by viewModel.lastKeyboardFeedback.collectAsStateWithLifecycle()
     val keyboardFocusToken by viewModel.keyboardFocusRequest.collectAsStateWithLifecycle()
 
+    val quickSwitchDevices = remember(recentHosts, btState.bondedDevices) {
+        RecentHostsStore.mergeWithBonded(recentHosts, btState.bondedDevices)
+    }
+
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var quickSheetOpen by rememberSaveable { mutableStateOf(false) }
     var editingLayout by rememberSaveable { mutableStateOf(false) }
     var selectedControl by rememberSaveable { mutableStateOf<ControlId?>(null) }
     var gamepadModeStripExpanded by rememberSaveable { mutableStateOf(false) }
+
+    // OLED Burn-In Protection idle blackout (Remote, Mouse, and Presenter modes)
+    var lastInteractionMs by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
+    var oledBlackoutActive by remember { mutableStateOf(false) }
+
+    fun markUserActive() {
+        lastInteractionMs = SystemClock.uptimeMillis()
+        if (oledBlackoutActive) oledBlackoutActive = false
+    }
+
+    LaunchedEffect(Unit) {
+        onRegisterUserActivityCallback { markUserActive() }
+    }
+
+    val oledAppliesToMode = settings.controllerMode == ControllerMode.REMOTE ||
+        settings.controllerMode == ControllerMode.MOUSE ||
+        settings.controllerMode == ControllerMode.PRESENTER
+
+    LaunchedEffect(settings.controllerMode, settings.oledTimeout, drawerOpen, quickSheetOpen) {
+        lastInteractionMs = SystemClock.uptimeMillis()
+        oledBlackoutActive = false
+        if (!oledAppliesToMode || settings.oledTimeout == OledTimeout.OFF || drawerOpen || quickSheetOpen) {
+            return@LaunchedEffect
+        }
+        val timeoutMs = settings.oledTimeout.millis
+        while (true) {
+            val idleMs = SystemClock.uptimeMillis() - lastInteractionMs
+            if (idleMs >= timeoutMs) {
+                oledBlackoutActive = true
+                break
+            }
+            delay(((timeoutMs - idleMs).coerceIn(250L, 1000L)))
+        }
+    }
 
     LaunchedEffect(
         settings.controllerMode,
         settings.volumeKeyMapping,
         settings.presenterVolumeKeys,
         drawerOpen,
+        quickSheetOpen,
         editingLayout,
     ) {
         val interceptGamepad = settings.controllerMode == ControllerMode.GAMEPAD &&
             settings.volumeKeyMapping != VolumeKeyMapping.OFF
         val interceptPresenter = settings.controllerMode == ControllerMode.PRESENTER &&
             settings.presenterVolumeKeys
-        onInterceptVolumeKeysChanged((interceptGamepad || interceptPresenter) && !drawerOpen && !editingLayout)
+        onInterceptVolumeKeysChanged(
+            (interceptGamepad || interceptPresenter) && !drawerOpen && !quickSheetOpen && !editingLayout,
+        )
     }
 
     LaunchedEffect(settings.controllerMode, settings.orientationMode) {
@@ -340,7 +433,11 @@ private fun GamepadApp(
         val spoken = matches?.firstOrNull()?.trim().orEmpty()
         if (spoken.isNotEmpty()) {
             val sent = viewModel.sendStreamedText(spoken, sourceLabel = "Voice")
-            Toast.makeText(context, "Voice → HID ($sent chars)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.toast_voice_chars, sent),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -348,25 +445,29 @@ private fun GamepadApp(
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
         if (text.isEmpty()) {
-            viewModel.reportFeedback("Clipboard empty")
-            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            viewModel.reportFeedback(context.getString(R.string.toast_clipboard_empty))
+            Toast.makeText(context, context.getString(R.string.toast_clipboard_empty), Toast.LENGTH_SHORT).show()
             return
         }
         val sent = viewModel.sendStreamedText(text, sourceLabel = "Paste")
-        val msg = if (sent > 0) "Pasted $sent chars over HID" else "No printable ASCII chars in clipboard"
+        val msg = if (sent > 0) {
+            context.getString(R.string.toast_pasted_chars, sent)
+        } else {
+            context.getString(R.string.toast_no_ascii)
+        }
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     fun triggerVoiceInput() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to type via Bluetooth HID")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.toast_voice_prompt))
         }
         try {
             speechLauncher.launch(intent)
         } catch (_: ActivityNotFoundException) {
-            viewModel.reportFeedback("Speech recognizer unavailable")
-            Toast.makeText(context, "No speech recognition service found on device", Toast.LENGTH_SHORT).show()
+            viewModel.reportFeedback(context.getString(R.string.toast_no_speech))
+            Toast.makeText(context, context.getString(R.string.toast_no_speech), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -384,8 +485,11 @@ private fun GamepadApp(
 
     fun switchMode(mode: ControllerMode) {
         gamepadModeStripExpanded = false
+        quickSheetOpen = false
         editingLayout = false
         selectedControl = null
+        oledBlackoutActive = false
+        lastInteractionMs = SystemClock.uptimeMillis()
         viewModel.setControllerMode(mode)
     }
 
@@ -395,29 +499,34 @@ private fun GamepadApp(
             .background(OledColors.Black),
     ) {
         if (settings.controllerMode == ControllerMode.GAMEPAD) {
-            GamepadSurface(
-                stateProvider = { viewModel.gamepadState },
-                onStateChanged = viewModel::onGamepadStateChanged,
-                layoutProfile = layoutProfile,
-                mirrorLayout = settings.mirrorLayout,
-                floatingSticks = settings.floatingSticks,
-                triggerHoldEnabled = settings.triggerHoldEnabled,
-                ltLocked = ltLocked,
-                rtLocked = rtLocked,
-                onToggleTriggerLock = viewModel::toggleTriggerLock,
-                onMacroTrigger = viewModel::playMacro,
-                isEditingLayout = editingLayout,
-                selectedControl = selectedControl,
-                onSelectControl = { selectedControl = it },
-                onUpdateControlPlacement = viewModel::updateControlPlacement,
-                hapticsEnabled = settings.hapticsEnabled,
-                touchEnabled = !drawerOpen && !editingLayout,
-                showLiveDebug = settings.showLiveDebug,
-                debugHex = btState.lastReportHex,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout),
-            )
+            // CRITICAL: Lock physical Gamepad control canvas strictly to LTR so Arabic RTL
+            // never mirrors or scrambles physical gameplay controls unless Mirror Layout is enabled.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                GamepadSurface(
+                    stateProvider = { viewModel.gamepadState },
+                    onStateChanged = viewModel::onGamepadStateChanged,
+                    layoutProfile = layoutProfile,
+                    mirrorLayout = settings.mirrorLayout,
+                    floatingSticks = settings.floatingSticks,
+                    edgeGuardMarginDp = settings.edgeGuardMarginDp,
+                    triggerHoldEnabled = settings.triggerHoldEnabled,
+                    ltLocked = ltLocked,
+                    rtLocked = rtLocked,
+                    onToggleTriggerLock = viewModel::toggleTriggerLock,
+                    onMacroTrigger = viewModel::playMacro,
+                    isEditingLayout = editingLayout,
+                    selectedControl = selectedControl,
+                    onSelectControl = { selectedControl = it },
+                    onUpdateControlPlacement = viewModel::updateControlPlacement,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    touchEnabled = !drawerOpen && !quickSheetOpen && !editingLayout,
+                    showLiveDebug = settings.showLiveDebug,
+                    debugHex = btState.lastReportHex,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout),
+                )
+            }
 
             if (editingLayout) {
                 LayoutEditorToolbar(
@@ -441,7 +550,7 @@ private fun GamepadApp(
                 )
             }
 
-            if (recordingMacroSlot != null && !editingLayout && !drawerOpen) {
+            if (recordingMacroSlot != null && !editingLayout && !drawerOpen && !quickSheetOpen) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -462,7 +571,7 @@ private fun GamepadApp(
                             .background(OledColors.StatusError),
                     )
                     Text(
-                        text = "REC M$recordingMacroSlot • TAP TO STOP",
+                        text = stringResource(R.string.rec_macro_banner, recordingMacroSlot ?: 1),
                         color = OledColors.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -476,7 +585,7 @@ private fun GamepadApp(
                         .align(Alignment.TopEnd)
                         .windowInsetsPadding(WindowInsets.displayCutout)
                         .padding(top = 6.dp, end = 6.dp)
-                        .alpha(if (gamepadModeStripExpanded) 0.96f else 0.68f),
+                        .alpha(if (gamepadModeStripExpanded || quickSheetOpen) 0.96f else 0.72f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -499,7 +608,7 @@ private fun GamepadApp(
                             .border(1.dp, OledColors.OutlineSubtle, RoundedCornerShape(12.dp))
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Icon(
                             imageVector = if (gamepadModeStripExpanded) {
@@ -507,28 +616,43 @@ private fun GamepadApp(
                             } else {
                                 modeIcon(settings.controllerMode)
                             },
-                            contentDescription = "Switch controller mode",
+                            contentDescription = stringResource(R.string.cd_switch_mode),
                             tint = OledColors.White,
                             modifier = Modifier
                                 .size(16.dp)
                                 .clickable {
+                                    quickSheetOpen = false
                                     gamepadModeStripExpanded = !gamepadModeStripExpanded
                                 },
                         )
+                        // Tapping the live status dot opens the 1-tap Quick Host Switcher sheet
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(14.dp)
                                 .clip(CircleShape)
-                                .background(indicatorColor),
-                        )
+                                .clickable {
+                                    gamepadModeStripExpanded = false
+                                    viewModel.refreshBluetooth()
+                                    quickSheetOpen = !quickSheetOpen
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(indicatorColor),
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Open settings and pairing drawer",
+                            contentDescription = stringResource(R.string.cd_open_settings),
                             tint = OledColors.White,
                             modifier = Modifier
                                 .size(16.dp)
                                 .clickable {
                                     gamepadModeStripExpanded = false
+                                    quickSheetOpen = false
                                     viewModel.resetAllInputs()
                                     viewModel.refreshBluetooth()
                                     drawerOpen = true
@@ -537,17 +661,38 @@ private fun GamepadApp(
                     }
                 }
             }
+
+            QuickDeviceSheetOverlay(
+                visible = quickSheetOpen && !drawerOpen && !editingLayout,
+                devices = quickSwitchDevices,
+                onConnectDevice = viewModel::connectHost,
+                onDisconnectHost = viewModel::disconnectHost,
+                onOpenFullSettings = {
+                    viewModel.resetAllInputs()
+                    viewModel.refreshBluetooth()
+                    drawerOpen = true
+                },
+                onDismiss = { quickSheetOpen = false },
+            )
         } else {
             // Portrait modes: Remote, Mouse, Keyboard, and Presenter
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout),
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(pass = PointerEventPass.Initial)
+                                markUserActive()
+                            }
+                        }
+                    },
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -579,12 +724,25 @@ private fun GamepadApp(
                         )
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Open settings and pairing drawer",
+                            contentDescription = stringResource(R.string.cd_open_settings),
                             tint = OledColors.White,
                             modifier = Modifier.size(16.dp),
                         )
                     }
                 }
+
+                // Slim 1-tap recent/paired host quick-switch bar
+                QuickDeviceBar(
+                    devices = quickSwitchDevices,
+                    onConnectDevice = viewModel::connectHost,
+                    onDisconnectHost = viewModel::disconnectHost,
+                    onOpenSettings = {
+                        viewModel.resetAllInputs()
+                        viewModel.refreshBluetooth()
+                        drawerOpen = true
+                    },
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
 
                 when (settings.controllerMode) {
                     ControllerMode.REMOTE -> {
@@ -652,6 +810,12 @@ private fun GamepadApp(
                     ControllerMode.GAMEPAD -> Unit
                 }
             }
+
+            // OLED Auto-Blackout overlay for Remote, Mouse & Presenter modes
+            OledBurnInOverlay(
+                visible = oledAppliesToMode && oledBlackoutActive && !drawerOpen,
+                onWake = { markUserActive() },
+            )
         }
 
         ConnectionDrawerOverlay(
@@ -664,7 +828,12 @@ private fun GamepadApp(
             macro1 = macro1,
             macro2 = macro2,
             customShortcuts = customShortcuts,
-            onDismiss = { drawerOpen = false },
+            wolTargets = wolTargets,
+            wolStatusMessage = wolStatusMessage,
+            onDismiss = {
+                drawerOpen = false
+                markUserActive()
+            },
             onRequestPermissions = {
                 val perms = BluetoothPermissions.requiredRuntimePermissions()
                 if (perms.isNotEmpty()) {
@@ -683,19 +852,35 @@ private fun GamepadApp(
                     scanPermissionLauncher.launch(BluetoothPermissions.scanRuntimePermissions())
                 }
             },
-            onConnectDevice = viewModel.bluetoothEngine::connectToHost,
-            onDisconnectHost = viewModel.bluetoothEngine::disconnectHost,
+            onConnectDevice = viewModel::connectHost,
+            onDisconnectHost = viewModel::disconnectHost,
             onRefreshBonded = viewModel.bluetoothEngine::refreshBondedDevices,
+            onAutoReconnectChange = viewModel::setAutoReconnectLastDevice,
+            onWakeWolTarget = { target ->
+                viewModel.sendWolPacket(target) { ok, err ->
+                    val msg = if (ok) {
+                        context.getString(R.string.wol_sent, target.name)
+                    } else {
+                        context.getString(R.string.wol_failed, target.name, err ?: "error")
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAddWolTarget = viewModel::addWolTarget,
+            onDeleteWolTarget = viewModel::deleteWolTarget,
             onControllerModeChange = { mode ->
                 drawerOpen = false
                 switchMode(mode)
             },
             onOrientationModeChange = viewModel::setOrientationMode,
+            onAppLanguageChange = viewModel::setAppLanguage,
+            onOledTimeoutChange = viewModel::setOledTimeout,
             onConnectionModeChange = viewModel::setConnectionMode,
             onMappingProfileChange = viewModel::setMappingProfile,
             onAnalogTriggersChange = viewModel::setAnalogTriggersEnabled,
             onHapticsChange = viewModel::setHapticsEnabled,
             onDeadzoneChange = viewModel::setDeadzone,
+            onEdgeGuardMarginChange = viewModel::setEdgeGuardMarginDp,
             onRemoteBackAsEscapeChange = viewModel::setRemoteBackAsEscape,
             onMouseSensitivityChange = viewModel::setMouseSensitivity,
             onPasteDelayChange = viewModel::setPasteInterKeyDelayMs,
@@ -764,6 +949,7 @@ private fun ModeSwitcherPillBar(
     ) {
         ControllerMode.entries.forEach { mode ->
             val selected = mode == selectedMode
+            val label = localizedControllerModeLabel(mode)
             if (compact) {
                 Row(
                     modifier = Modifier
@@ -781,12 +967,12 @@ private fun ModeSwitcherPillBar(
                 ) {
                     Icon(
                         imageVector = modeIcon(mode),
-                        contentDescription = mode.label,
+                        contentDescription = label,
                         tint = if (selected) OledColors.White else OledColors.TextSecondary,
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = mode.label,
+                        text = label,
                         color = if (selected) OledColors.White else OledColors.TextSecondary,
                         fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -812,12 +998,12 @@ private fun ModeSwitcherPillBar(
                 ) {
                     Icon(
                         imageVector = modeIcon(mode),
-                        contentDescription = mode.label,
+                        contentDescription = label,
                         tint = if (selected) OledColors.White else OledColors.TextSecondary,
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = mode.label,
+                        text = label,
                         color = if (selected) OledColors.White else OledColors.TextSecondary,
                         fontSize = 9.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,

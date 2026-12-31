@@ -1,4 +1,229 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HID Gamepad</string>
+
+    <!-- Modes -->
+    <string name="mode_gamepad">Gamepad</string>
+    <string name="mode_remote">Remote</string>
+    <string name="mode_mouse">Mouse</string>
+    <string name="mode_keyboard">Keyboard</string>
+    <string name="mode_presenter">Presenter</string>
+
+    <!-- Orientation & Connection Modes -->
+    <string name="orient_auto">Auto</string>
+    <string name="orient_landscape">Landscape</string>
+    <string name="orient_portrait">Portrait</string>
+    <string name="conn_bluetooth">Bluetooth HID</string>
+    <string name="conn_udp">Wi-Fi XInput</string>
+    <string name="conn_both">Both</string>
+
+    <!-- Language -->
+    <string name="lang_section_title">Language</string>
+    <string name="lang_system">System</string>
+    <string name="lang_arabic">العربية</string>
+    <string name="lang_english">English</string>
+    <string name="lang_hint">Switches UI instantly. Gamepad canvas stays locked to LTR unless Mirror is enabled.</string>
+
+    <!-- Quick Device Switcher -->
+    <string name="quick_hosts_title">QUICK SWITCH HOSTS</string>
+    <string name="quick_hosts_none">Tap to pair host</string>
+    <string name="quick_hosts_empty">No paired hosts yet. Open settings to make this phone discoverable and pair your TV Box or PC.</string>
+    <string name="quick_hosts_open_settings">Open Bluetooth Settings</string>
+
+    <!-- Drawer Header & Sections -->
+    <string name="settings_title">CONTROLLER SETTINGS</string>
+    <string name="active_mode_title">ACTIVE MODE</string>
+    <string name="bt_section_title">BLUETOOTH HID</string>
+    <string name="bt_no_adapter">No Bluetooth adapter detected.</string>
+    <string name="bt_grant_perms">Grant Bluetooth Permissions</string>
+    <string name="bt_enable">Enable Bluetooth</string>
+    <string name="bt_discoverable">Discoverable</string>
+    <string name="bt_discoverable_5m">Discoverable (5m)</string>
+    <string name="bt_scan_start">Scan Nearby</string>
+    <string name="bt_scan_stop">Stop Scan</string>
+    <string name="bt_disconnect">Disconnect</string>
+    <string name="bt_disconnect_name">Disconnect %1$s</string>
+    <string name="bt_connect">Connect</string>
+    <string name="bt_pair">Pair</string>
+    <string name="bt_paired_hosts">PAIRED HOSTS (%1$d)</string>
+    <string name="bt_paired_hint">Tap Discoverable, then pair \"Wireless HID Controller\" from your TV Box or PC.</string>
+    <string name="bt_scanning">SCANNING NEARBY…</string>
+    <string name="bt_nearby">NEARBY DEVICES</string>
+    <string name="bt_auto_reconnect">Auto-reconnect last device</string>
+    <string name="bt_auto_reconnect_sub">Connects automatically on launch when Bluetooth is ready</string>
+    <string name="bt_reports_stats">%1$d Hz • %2$d reports sent</string>
+
+    <!-- UDP Section -->
+    <string name="udp_section_title">WI-FI XINPUT (PC UDP)</string>
+    <string name="udp_stats">%1$d Hz • %2$d packets TX</string>
+    <string name="udp_pc_ip">PC IP</string>
+    <string name="udp_port">Port</string>
+    <string name="udp_start">Connect PC (XInput)</string>
+    <string name="udp_stop">Stop UDP Stream</string>
+    <string name="udp_hint">Run pc-server/gamepad_server.py on Windows with ViGEmBus installed.</string>
+
+    <!-- Wake-on-LAN -->
+    <string name="wol_section_title">WAKE-ON-LAN (PC)</string>
+    <string name="wol_subtitle">Send a standard UDP magic packet over Wi-Fi to wake your PC.</string>
+    <string name="wol_pc_name">PC Name</string>
+    <string name="wol_mac_label">MAC Address</string>
+    <string name="wol_broadcast_ip">Broadcast IP</string>
+    <string name="wol_port">Port</string>
+    <string name="wol_add_pc">Save PC</string>
+    <string name="wol_wake_btn">Wake</string>
+    <string name="wol_invalid_mac">Enter a valid 12-hex MAC (e.g. AA:BB:CC:DD:EE:FF)</string>
+    <string name="wol_sent">Magic packet sent to %1$s</string>
+    <string name="wol_failed">Failed to wake %1$s: %2$s</string>
+
+    <!-- OLED Protection & Edge Guard -->
+    <string name="oled_protection_title">OLED Auto-Blackout</string>
+    <string name="oled_protection_sub">Dims to pure black after inactivity in Remote, Mouse &amp; Presenter. Tap once to wake.</string>
+    <string name="oled_timeout_off">Off</string>
+    <string name="oled_timeout_30s">30s</string>
+    <string name="oled_timeout_60s">60s</string>
+    <string name="oled_tap_to_wake">Bluetooth active • Tap to wake</string>
+    <string name="edge_guard_title">Edge Mistouch Guard</string>
+    <string name="edge_guard_sub">Ignores accidental palm touches along screen edges</string>
+
+    <!-- Productivity & Presenter Settings -->
+    <string name="prod_section_title">PRODUCTIVITY &amp; PRESENTER</string>
+    <string name="prod_key_delay">Clipboard / Voice Key Delay</string>
+    <string name="prod_key_delay_sub">Increase if your TV Box or PC drops characters while pasting.</string>
+    <string name="prod_presenter_vol">Presenter Volume Buttons</string>
+    <string name="prod_presenter_vol_sub">Vol+ = Next Slide • Vol− = Prev Slide</string>
+    <string name="prod_custom_slots">Custom Shortcut Slots (1–3)</string>
+    <string name="prod_slot_label">Label</string>
+    <string name="prod_slot_key">Key</string>
+    <string name="prod_save_slot">Save Slot %1$d</string>
+
+    <!-- Gamepad Pro Settings -->
+    <string name="pro_section_title">GAMEPAD PRO</string>
+    <string name="pro_edit_layout">Edit Layout (Drag / Pinch / Hide)</string>
+    <string name="pro_custom_profiles">Custom Profiles</string>
+    <string name="pro_save_profile_label">Save Profile Name</string>
+    <string name="pro_mirror_layout">Mirror / Left-Handed Layout</string>
+    <string name="pro_mirror_layout_sub">Flips controls horizontally across screen</string>
+    <string name="pro_vol_mapping">Volume Buttons Mapping</string>
+    <string name="pro_vol_off">Off</string>
+    <string name="pro_vol_bumpers">LB / RB</string>
+    <string name="pro_vol_triggers">LT / RT</string>
+    <string name="pro_vol_hint_off">System volume behaves normally</string>
+    <string name="pro_vol_hint_bumpers">Vol− → LB • Vol+ → RB</string>
+    <string name="pro_vol_hint_triggers">Vol− → LT • Vol+ → RT</string>
+    <string name="pro_floating_sticks">Floating Analog Sticks</string>
+    <string name="pro_floating_sticks_sub">Stick spawns where thumb touches lower zone</string>
+    <string name="pro_sens_curve">Stick Sensitivity Curve</string>
+    <string name="pro_curve_fast">Fast</string>
+    <string name="pro_curve_linear">Linear</string>
+    <string name="pro_curve_precise">Precise</string>
+    <string name="pro_gyro_title">Gyro Steering / Aiming</string>
+    <string name="pro_gyro_off">Disabled</string>
+    <string name="pro_gyro_steering">Steering (L-X)</string>
+    <string name="pro_gyro_aiming">Aiming (R-X/Y)</string>
+    <string name="pro_gyro_sens">Gyro Sensitivity</string>
+    <string name="pro_gyro_lt_only">Active only while holding LT</string>
+    <string name="pro_gyro_lt_only_sub">Great for ADS gyro aiming &amp; brake-assist steering</string>
+    <string name="pro_trigger_hold">Trigger Hold (Double-Tap Lock)</string>
+    <string name="pro_trigger_hold_sub">Double-tap LT/RT to lock on; tap once to unlock</string>
+    <string name="pro_turbo">Turbo Mode</string>
+    <string name="pro_turbo_sub">Pulses assigned held buttons automatically</string>
+    <string name="pro_turbo_rate">Turbo Rate</string>
+    <string name="pro_macros">Floating Macros (Hidden by Default)</string>
+    <string name="pro_macro_empty">Empty</string>
+    <string name="pro_macro_stats">%1$d steps • %2$d ms</string>
+    <string name="pro_rumble">Real Game Rumble (Wi-Fi Mode)</string>
+    <string name="pro_rumble_sub">Proportional vibration from PC XInput motors</string>
+    <string name="rec_macro_banner">REC M%1$d • TAP TO STOP</string>
+
+    <!-- Layout Presets -->
+    <string name="preset_default">Default</string>
+    <string name="preset_football">Football</string>
+    <string name="preset_racing">Racing</string>
+    <string name="preset_retro">Retro</string>
+
+    <!-- Controller Tuning -->
+    <string name="tuning_section_title">CONTROLLER TUNING</string>
+    <string name="tuning_orientation">Screen Orientation</string>
+    <string name="tuning_orientation_sub">Auto locks Landscape in Gamepad and Portrait in Remote, Mouse, Keyboard &amp; Presenter.</string>
+    <string name="tuning_remote_back">Remote Back sends Escape</string>
+    <string name="tuning_remote_back_sub">Off: Consumer AC Back (0x0224) • On: Keyboard Esc (0x29)</string>
+    <string name="tuning_mouse_sens">Mouse &amp; Air Mouse Sensitivity</string>
+    <string name="tuning_button_profile">Gamepad Button Profile</string>
+    <string name="profile_standard_name">Standard (Android TV / Linux / PC)</string>
+    <string name="profile_standard_desc">Matches Generic.kl / BTN_GAMEPAD (skips C &amp; Z)</string>
+    <string name="profile_compact_name">Compact 1–13 (Legacy DirectInput)</string>
+    <string name="profile_compact_desc">Packs buttons sequentially into bits 0..12</string>
+    <string name="tuning_analog_triggers">Analog Trigger Axes (Brake/Gas)</string>
+    <string name="tuning_analog_triggers_sub">On: axes + buttons • Off: digital buttons only</string>
+    <string name="tuning_haptics">Haptic Feedback</string>
+    <string name="tuning_haptics_sub">Subtle tick on button &amp; key press</string>
+    <string name="tuning_deadzone">Stick Deadzone</string>
+    <string name="tuning_debug">Show HID Report Monitor</string>
+    <string name="tuning_debug_sub">Displays raw hex payload for Report IDs 1–4</string>
+
+    <!-- Layout Editor Toolbar -->
+    <string name="editor_title">EDIT LAYOUT</string>
+    <string name="editor_mirror">Mirror</string>
+    <string name="editor_mirrored">Mirrored</string>
+    <string name="editor_hint">Tap any control to select, drag to move, pinch with 2 fingers to resize.</string>
+
+    <!-- Common Actions -->
+    <string name="btn_save">Save</string>
+    <string name="btn_delete">Delete</string>
+    <string name="btn_reset">Reset</string>
+    <string name="btn_done">Done</string>
+    <string name="btn_hide">Hide</string>
+    <string name="btn_show">Show</string>
+    <string name="btn_rec">Rec</string>
+    <string name="btn_clear">Clear</string>
+
+    <!-- Portrait Mode Labels -->
+    <string name="remote_title">TV REMOTE</string>
+    <string name="remote_ok">OK</string>
+    <string name="remote_back">BACK</string>
+    <string name="remote_esc">ESC</string>
+    <string name="remote_home">HOME</string>
+    <string name="remote_menu">MENU</string>
+
+    <string name="mouse_air_na">AIR MOUSE N/A</string>
+    <string name="mouse_air_on">AIR MOUSE ON</string>
+    <string name="mouse_air_off">AIR MOUSE</string>
+    <string name="mouse_dragging">DRAGGING</string>
+    <string name="mouse_hint">1-finger move/tap • 2-finger tap/scroll • 2× tap+hold drag</string>
+    <string name="mouse_left">LEFT</string>
+    <string name="mouse_mid">MID</string>
+    <string name="mouse_right">RIGHT</string>
+
+    <string name="kb_title">HID KEYBOARD (US-QWERTY)</string>
+    <string name="kb_clear">CLEAR</string>
+    <string name="kb_placeholder">Start typing, paste clipboard, or tap Voice…</string>
+    <string name="kb_tap_hint">Tap to stream keystrokes…</string>
+
+    <string name="quick_paste">Paste</string>
+    <string name="quick_voice">Voice</string>
+    <string name="sc_lock_pc">Lock PC</string>
+    <string name="sc_shot">Shot</string>
+    <string name="sc_sys_mute">Sys Mute</string>
+    <string name="sc_mic_mute">Mic Mute</string>
+
+    <string name="presenter_countdown">Countdown</string>
+    <string name="presenter_stopwatch">Stopwatch</string>
+    <string name="presenter_ptr">PTR</string>
+    <string name="presenter_ptr_on">PTR ON</string>
+    <string name="presenter_next">NEXT SLIDE</string>
+    <string name="presenter_prev">PREVIOUS</string>
+    <string name="presenter_start">F5 START</string>
+    <string name="presenter_exit">ESC EXIT</string>
+    <string name="presenter_black">BLACK (B)</string>
+
+    <!-- Toasts / Feedback / Content Descriptions -->
+    <string name="toast_clipboard_empty">Clipboard is empty</string>
+    <string name="toast_pasted_chars">Pasted %1$d chars over HID</string>
+    <string name="toast_no_ascii">No printable ASCII chars in clipboard</string>
+    <string name="toast_voice_chars">Voice → HID (%1$d chars)</string>
+    <string name="toast_voice_prompt">Speak to type via Bluetooth HID</string>
+    <string name="toast_no_speech">No speech recognition service found on device</string>
+    <string name="cd_close_settings">Close settings</string>
+    <string name="cd_open_settings">Open settings and pairing drawer</string>
+    <string name="cd_switch_mode">Switch controller mode</string>
 </resources>

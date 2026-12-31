@@ -11,11 +11,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gamepad.hid.bluetooth.BluetoothHidEngine
 import com.gamepad.hid.bluetooth.BluetoothUiState
+import com.gamepad.hid.bluetooth.HidConnectionState
+import com.gamepad.hid.bluetooth.RecentHost
+import com.gamepad.hid.bluetooth.RecentHostsStore
+import com.gamepad.hid.hid.AppLanguage
 import com.gamepad.hid.hid.ButtonMappingProfile
 import com.gamepad.hid.hid.ConsumerUsage
 import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.ControlPlacement
 import com.gamepad.hid.hid.CustomShortcut
+import com.gamepad.hid.hid.EdgeMistouchGuard
 import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadMacro
@@ -25,9 +30,12 @@ import com.gamepad.hid.hid.GyroStickMode
 import com.gamepad.hid.hid.HidKeycodes
 import com.gamepad.hid.hid.HidModifiers
 import com.gamepad.hid.hid.MacroStep
+import com.gamepad.hid.hid.OledTimeout
 import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.network.UdpGamepadClient
 import com.gamepad.hid.network.UdpUiState
+import com.gamepad.hid.network.WakeOnLan
+import com.gamepad.hid.network.WolTarget
 import com.gamepad.hid.sensor.GyroGamepadController
 import com.gamepad.hid.sensor.GyroMouseController
 import com.gamepad.hid.sensor.RumbleController
@@ -83,6 +91,10 @@ data class GamepadSettings(
     val mouseSensitivity: Float = 1.4f,
     val pasteInterKeyDelayMs: Int = 15,
     val presenterVolumeKeys: Boolean = true,
+    val autoReconnectLastDevice: Boolean = true,
+    val oledTimeout: OledTimeout = OledTimeout.OFF,
+    val edgeGuardMarginDp: Int = 0,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val udpHost: String = "192.168.1.100",
     val udpPort: String = "5050",
     val showLiveDebug: Boolean = false,
@@ -124,6 +136,15 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     private val _customShortcuts = MutableStateFlow(loadCustomShortcuts())
     val customShortcuts: StateFlow<List<CustomShortcut>> = _customShortcuts.asStateFlow()
 
+    private val _recentHosts = MutableStateFlow(loadRecentHosts())
+    val recentHosts: StateFlow<List<RecentHost>> = _recentHosts.asStateFlow()
+
+    private val _wolTargets = MutableStateFlow(loadWolTargets())
+    val wolTargets: StateFlow<List<WolTarget>> = _wolTargets.asStateFlow()
+
+    private val _wolStatusMessage = MutableStateFlow<String?>(null)
+    val wolStatusMessage: StateFlow<String?> = _wolStatusMessage.asStateFlow()
+
     private val _recordingMacroSlot = MutableStateFlow<Int?>(null)
     val recordingMacroSlot: StateFlow<Int?> = _recordingMacroSlot.asStateFlow()
 
@@ -141,6 +162,9 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
 
     private val _keyboardFocusRequest = MutableStateFlow(0)
     val keyboardFocusRequest: StateFlow<Int> = _keyboardFocusRequest.asStateFlow()
+
+    @Volatile
+    private var autoReconnectAttempted: Boolean = false
 
     @Volatile
     private var isForeground: Boolean = false
@@ -187,6 +211,45 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             transportEnabled = current.connectionMode != ConnectionMode.UDP,
         )
         bluetoothEngine.start()
+
+        // Track recently connected hosts and optionally auto-reconnect to last host on launch.
+        viewModelScope.launch {
+            var lastRecordedAddress: String? = null
+            bluetoothEngine.uiState.collect { bt ->
+                val connected = bt.connectedDevice
+                if (connected != null) {
+                    autoReconnectAttempted = true
+                    if (connected.address != lastRecordedAddress) {
+                        lastRecordedAddress = connected.address
+                        val updated = RecentHostsStore.recordConnection(
+                            existing = _recentHosts.value,
+                            address = connected.address,
+                            name = connected.name,
+                            timestampMs = System.currentTimeMillis(),
+                        )
+                        _recentHosts.value = updated
+                        persistRecentHosts(updated)
+                    }
+                } else {
+                    lastRecordedAddress = null
+                    val shouldAutoReconnect = _settings.value.autoReconnectLastDevice &&
+                        !autoReconnectAttempted &&
+                        bt.isProfileReady &&
+                        bt.isBluetoothEnabled &&
+                        bt.connectionState == HidConnectionState.WAITING_FOR_HOST &&
+                        _settings.value.connectionMode != ConnectionMode.UDP
+                    if (shouldAutoReconnect) {
+                        val lastHost = _recentHosts.value.firstOrNull { entry ->
+                            bt.bondedDevices.any { it.address.equals(entry.address, ignoreCase = true) }
+                        }
+                        if (lastHost != null) {
+                            autoReconnectAttempted = true
+                            bluetoothEngine.connectToHost(lastHost.address)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun onForegroundChanged(foreground: Boolean) {
@@ -588,6 +651,45 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         persistCustomShortcuts(updated)
     }
 
+    // ---- Host Switching & Wake-on-LAN ----
+    fun connectHost(address: String) {
+        autoReconnectAttempted = true
+        bluetoothEngine.connectToHost(address)
+    }
+
+    fun disconnectHost() {
+        autoReconnectAttempted = true
+        bluetoothEngine.disconnectHost()
+    }
+
+    fun addWolTarget(target: WolTarget) {
+        val updated = _wolTargets.value
+            .filterNot { it.id == target.id }
+            .plus(target)
+        _wolTargets.value = updated
+        persistWolTargets(updated)
+    }
+
+    fun deleteWolTarget(id: String) {
+        val updated = _wolTargets.value.filterNot { it.id == id }
+        _wolTargets.value = updated
+        persistWolTargets(updated)
+    }
+
+    fun sendWolPacket(target: WolTarget, onResult: (ok: Boolean, error: String?) -> Unit) {
+        viewModelScope.launch {
+            val result = WakeOnLan.sendMagicPacket(target)
+            if (result.isSuccess) {
+                _wolStatusMessage.value = "WoL → ${target.name} (${target.mac})"
+                onResult(true, null)
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "network error"
+                _wolStatusMessage.value = "WoL failed: $err"
+                onResult(false, err)
+            }
+        }
+    }
+
     // ---- Settings setters ----
     fun setConnectionMode(mode: ConnectionMode) {
         updateSettings { it.copy(connectionMode = mode) }
@@ -611,6 +713,12 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     fun setVolumeKeyMapping(mapping: VolumeKeyMapping) = updateSettings { it.copy(volumeKeyMapping = mapping) }
     fun setPasteInterKeyDelayMs(delayMs: Int) = updateSettings { it.copy(pasteInterKeyDelayMs = delayMs.coerceIn(5, 50)) }
     fun setPresenterVolumeKeys(enabled: Boolean) = updateSettings { it.copy(presenterVolumeKeys = enabled) }
+    fun setAutoReconnectLastDevice(enabled: Boolean) = updateSettings { it.copy(autoReconnectLastDevice = enabled) }
+    fun setOledTimeout(timeout: OledTimeout) = updateSettings { it.copy(oledTimeout = timeout) }
+    fun setEdgeGuardMarginDp(marginDp: Int) = updateSettings {
+        it.copy(edgeGuardMarginDp = marginDp.coerceIn(EdgeMistouchGuard.MIN_MARGIN_DP, EdgeMistouchGuard.MAX_MARGIN_DP))
+    }
+    fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
 
     fun setGyroStickMode(mode: GyroStickMode) {
         updateSettings { it.copy(gyroStickMode = mode) }
@@ -761,6 +869,20 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             .apply()
     }
 
+    private fun loadRecentHosts(): List<RecentHost> =
+        RecentHostsStore.deserializeList(prefs.getString(KEY_RECENT_HOSTS, null))
+
+    private fun persistRecentHosts(list: List<RecentHost>) {
+        prefs.edit().putString(KEY_RECENT_HOSTS, RecentHostsStore.serializeList(list)).apply()
+    }
+
+    private fun loadWolTargets(): List<WolTarget> =
+        WakeOnLan.deserializeList(prefs.getString(KEY_WOL_TARGETS, null))
+
+    private fun persistWolTargets(list: List<WolTarget>) {
+        prefs.edit().putString(KEY_WOL_TARGETS, WakeOnLan.serializeList(list)).apply()
+    }
+
     private fun loadSettings(): GamepadSettings {
         val controllerMode = prefs.getString(KEY_CONTROLLER_MODE, null)
             ?.let { name -> ControllerMode.entries.find { it.name == name } }
@@ -804,6 +926,11 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             mouseSensitivity = prefs.getFloat(KEY_MOUSE_SENSITIVITY, 1.4f).coerceIn(0.4f, 3.5f),
             pasteInterKeyDelayMs = prefs.getInt(KEY_PASTE_DELAY_MS, 15).coerceIn(5, 50),
             presenterVolumeKeys = prefs.getBoolean(KEY_PRESENTER_VOL_KEYS, true),
+            autoReconnectLastDevice = prefs.getBoolean(KEY_AUTO_RECONNECT, true),
+            oledTimeout = OledTimeout.fromName(prefs.getString(KEY_OLED_TIMEOUT, null)),
+            edgeGuardMarginDp = prefs.getInt(KEY_EDGE_GUARD_DP, 0)
+                .coerceIn(EdgeMistouchGuard.MIN_MARGIN_DP, EdgeMistouchGuard.MAX_MARGIN_DP),
+            appLanguage = AppLanguage.fromName(prefs.getString(KEY_APP_LANGUAGE, null)),
             udpHost = prefs.getString(KEY_UDP_HOST, "192.168.1.100") ?: "192.168.1.100",
             udpPort = prefs.getString(KEY_UDP_PORT, DEFAULT_UDP_PORT.toString())
                 ?: DEFAULT_UDP_PORT.toString(),
@@ -836,6 +963,10 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             .putFloat(KEY_MOUSE_SENSITIVITY, s.mouseSensitivity)
             .putInt(KEY_PASTE_DELAY_MS, s.pasteInterKeyDelayMs)
             .putBoolean(KEY_PRESENTER_VOL_KEYS, s.presenterVolumeKeys)
+            .putBoolean(KEY_AUTO_RECONNECT, s.autoReconnectLastDevice)
+            .putString(KEY_OLED_TIMEOUT, s.oledTimeout.name)
+            .putInt(KEY_EDGE_GUARD_DP, s.edgeGuardMarginDp)
+            .putString(KEY_APP_LANGUAGE, s.appLanguage.name)
             .putString(KEY_UDP_HOST, s.udpHost)
             .putString(KEY_UDP_PORT, s.udpPort)
             .putBoolean(KEY_SHOW_DEBUG, s.showLiveDebug)
@@ -877,6 +1008,10 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_MOUSE_SENSITIVITY = "mouse_sensitivity"
         private const val KEY_PASTE_DELAY_MS = "paste_delay_ms"
         private const val KEY_PRESENTER_VOL_KEYS = "presenter_vol_keys"
+        private const val KEY_AUTO_RECONNECT = "auto_reconnect_last"
+        private const val KEY_OLED_TIMEOUT = "oled_timeout"
+        private const val KEY_EDGE_GUARD_DP = "edge_guard_dp"
+        private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_UDP_HOST = "udp_host"
         private const val KEY_UDP_PORT = "udp_port"
         private const val KEY_SHOW_DEBUG = "show_debug"
@@ -885,5 +1020,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_MACRO_1 = "macro_1"
         private const val KEY_MACRO_2 = "macro_2"
         private const val KEY_CUSTOM_SHORTCUTS = "custom_shortcuts"
+        private const val KEY_RECENT_HOSTS = "recent_hosts"
+        private const val KEY_WOL_TARGETS = "wol_targets"
     }
 }

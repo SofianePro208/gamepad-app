@@ -21,16 +21,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gamepad.hid.R
 import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.ControlPlacement
 import com.gamepad.hid.hid.GamepadLayoutProfile
 import com.gamepad.hid.hid.GamepadPresets
 import com.gamepad.hid.ui.theme.OledColors
 import kotlin.math.roundToInt
+
+@Composable
+internal fun localizedPresetName(name: String): String = when (name.lowercase()) {
+    "default" -> stringResource(R.string.preset_default)
+    "football" -> stringResource(R.string.preset_football)
+    "racing" -> stringResource(R.string.preset_racing)
+    "retro" -> stringResource(R.string.preset_retro)
+    else -> name
+}
 
 /**
  * Compact translucent OLED floating toolbar displayed while editing the Gamepad layout.
@@ -68,7 +79,7 @@ fun LayoutEditorToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "EDIT LAYOUT",
+                text = stringResource(R.string.editor_title),
                 color = OledColors.StatusConnected,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -78,18 +89,18 @@ fun LayoutEditorToolbar(
             GamepadPresets.ALL.forEach { preset ->
                 val isCurrent = profile.name.equals(preset.name, ignoreCase = true)
                 EditorChip(
-                    label = preset.name,
+                    label = localizedPresetName(preset.name),
                     selected = isCurrent,
                     onClick = { onSelectPreset(preset) },
                 )
             }
             EditorChip(
-                label = if (mirrorLayout) "Mirrored" else "Mirror",
+                label = stringResource(if (mirrorLayout) R.string.editor_mirrored else R.string.editor_mirror),
                 selected = mirrorLayout,
                 onClick = onToggleMirror,
             )
-            EditorChip(label = "Save", selected = false, onClick = onSaveCustomProfile)
-            EditorChip(label = "Reset", selected = false, onClick = onResetDefault)
+            EditorChip(label = stringResource(R.string.btn_save), selected = false, onClick = onSaveCustomProfile)
+            EditorChip(label = stringResource(R.string.btn_reset), selected = false, onClick = onResetDefault)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -97,7 +108,7 @@ fun LayoutEditorToolbar(
                     .clickable(onClick = onDone)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             ) {
-                Text("Done", color = OledColors.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.btn_done), color = OledColors.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -154,14 +165,14 @@ fun LayoutEditorToolbar(
                 )
 
                 EditorChip(
-                    label = if (p.visible) "Hide" else "Show",
+                    label = stringResource(if (p.visible) R.string.btn_hide else R.string.btn_show),
                     selected = !p.visible,
                     onClick = { onUpdatePlacement(selectedControl, p.copy(visible = !p.visible)) },
                 )
             }
         } else {
             Text(
-                text = "Tap any control to select, drag to move, pinch with 2 fingers to resize.",
+                text = stringResource(R.string.editor_hint),
                 color = OledColors.TextSecondary,
                 fontSize = 10.sp,
             )

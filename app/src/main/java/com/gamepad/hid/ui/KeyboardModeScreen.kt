@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gamepad.hid.R
 import com.gamepad.hid.hid.CustomShortcut
 import com.gamepad.hid.ui.theme.OledColors
 import kotlinx.coroutines.delay
@@ -121,14 +123,14 @@ fun KeyboardModeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "HID KEYBOARD (US-QWERTY)",
+                    text = stringResource(R.string.kb_title),
                     color = OledColors.TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 1.sp,
                 )
                 Text(
-                    text = "CLEAR",
+                    text = stringResource(R.string.kb_clear),
                     color = OledColors.TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -144,7 +146,7 @@ fun KeyboardModeScreen(
             }
 
             Text(
-                text = recentBuffer.ifEmpty { "Start typing, paste clipboard, or tap Voice…" },
+                text = recentBuffer.ifEmpty { stringResource(R.string.kb_placeholder) },
                 color = if (recentBuffer.isEmpty()) OledColors.TextSecondary.copy(alpha = 0.6f) else OledColors.White,
                 fontSize = 15.sp,
                 fontFamily = FontFamily.Monospace,
@@ -191,7 +193,7 @@ fun KeyboardModeScreen(
             ) {
                 if (fieldValue.text == IME_SENTINEL) {
                     Text(
-                        text = "Tap to stream keystrokes…",
+                        text = stringResource(R.string.kb_tap_hint),
                         color = OledColors.TextSecondary,
                         fontSize = 13.sp,
                     )

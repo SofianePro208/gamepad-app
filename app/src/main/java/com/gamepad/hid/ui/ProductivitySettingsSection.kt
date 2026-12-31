@@ -29,11 +29,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.hid.GamepadSettings
+import com.gamepad.hid.R
 import com.gamepad.hid.hid.CustomShortcut
 import com.gamepad.hid.hid.HidModifiers
 import com.gamepad.hid.ui.theme.OledColors
@@ -76,7 +78,7 @@ fun ProductivitySettingsCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "PRODUCTIVITY & PRESENTER",
+            text = stringResource(R.string.prod_section_title),
             color = OledColors.White,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -85,7 +87,7 @@ fun ProductivitySettingsCard(
 
         Column {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Clipboard / Voice Key Delay", color = OledColors.White, fontSize = 12.sp)
+                Text(stringResource(R.string.prod_key_delay), color = OledColors.White, fontSize = 12.sp)
                 Text(
                     text = "${settings.pasteInterKeyDelayMs} ms",
                     color = OledColors.TextSecondary,
@@ -104,7 +106,7 @@ fun ProductivitySettingsCard(
                 ),
             )
             Text(
-                text = "Increase if your TV Box or PC drops characters while pasting.",
+                text = stringResource(R.string.prod_key_delay_sub),
                 color = OledColors.TextSecondary,
                 fontSize = 10.sp,
             )
@@ -116,8 +118,8 @@ fun ProductivitySettingsCard(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                Text("Presenter Volume Buttons", color = OledColors.White, fontSize = 12.sp)
-                Text("Vol+ = Next Slide • Vol− = Prev Slide", color = OledColors.TextSecondary, fontSize = 10.sp)
+                Text(stringResource(R.string.prod_presenter_vol), color = OledColors.White, fontSize = 12.sp)
+                Text(stringResource(R.string.prod_presenter_vol_sub), color = OledColors.TextSecondary, fontSize = 10.sp)
             }
             Switch(
                 checked = settings.presenterVolumeKeys,
@@ -134,7 +136,7 @@ fun ProductivitySettingsCard(
 
         HorizontalDivider(color = OledColors.OutlineSubtle)
 
-        Text("Custom Shortcut Slots (1–3)", color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.prod_custom_slots), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(1, 2, 3).forEach { slot ->
@@ -151,7 +153,7 @@ fun ProductivitySettingsCard(
         OutlinedTextField(
             value = labelDraft,
             onValueChange = { labelDraft = it.take(14) },
-            label = { Text("Label", fontSize = 10.sp) },
+            label = { Text(stringResource(R.string.prod_slot_label), fontSize = 10.sp) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = OledColors.White,
@@ -179,7 +181,7 @@ fun ProductivitySettingsCard(
             }
         }
 
-        Text("Key", color = OledColors.TextSecondary, fontSize = 10.sp)
+        Text(stringResource(R.string.prod_slot_key), color = OledColors.TextSecondary, fontSize = 10.sp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -214,7 +216,7 @@ fun ProductivitySettingsCard(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Save Slot $editingSlot",
+                text = stringResource(R.string.prod_save_slot, editingSlot),
                 color = OledColors.Black,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,

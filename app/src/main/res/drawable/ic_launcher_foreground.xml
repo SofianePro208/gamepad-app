@@ -4,32 +4,66 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Minimalist controller outline -->
+    <!-- Subtle dark outer rim to frame emblem cleanly inside OLED pure black -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1F1F1F"
+        android:strokeWidth="1.2"
+        android:pathData="M54,23a31,31 0 1,0 0,62a31,31 0 1,0 0,-62" />
+    <!-- Shoulder bar hints (LT/LB and RB/RT) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#777777"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M34,39.5 C38,37.8 42.5,37.5 45.5,37.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#777777"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:pathData="M74,39.5 C70,37.8 65.5,37.5 62.5,37.8" />
+    <!-- Main sculpted OLED controller body -->
+    <path
+        android:fillColor="#0D0D0D"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M37,42.5 H71 C77,42.5 81.2,49.8 82.4,60.2 C83.4,68.2 79.4,72.8 74.6,70.2 L66.6,64.2 H41.4 L33.4,70.2 C28.6,72.8 24.6,68.2 25.6,60.2 C26.8,49.8 31,42.5 37,42.5 Z" />
+    <!-- Left D-Pad cross -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.2"
+        android:strokeWidth="2.2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M34,42 C27,42 22,50 21,62 C20,71 25,75 30,72 L38,65 L70,65 L78,72 C83,75 88,71 87,62 C86,50 81,42 74,42 Z" />
-    <!-- D-Pad cross -->
+        android:pathData="M38,47.8v6.4M34.8,51h6.4" />
+    <!-- Center Guide pill dot -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#AAAAAA"
-        android:strokeWidth="2.8"
-        android:strokeLineCap="round"
-        android:pathData="M36,48.5v9M31.5,53h9" />
-    <!-- Face buttons diamond -->
+        android:fillColor="#888888"
+        android:pathData="M54,48.5m-1.7,0a1.7,1.7 0 1,0 3.4,0a1.7,1.7 0 1,0 -3.4,0" />
+    <!-- Right diamond face buttons (Y, B, A, X) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M72,47.5m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+        android:pathData="M70,47.2m-1.7,0a1.7,1.7 0 1,0 3.4,0a1.7,1.7 0 1,0 -3.4,0" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M72,58.5m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+        android:pathData="M70,54.8m-1.7,0a1.7,1.7 0 1,0 3.4,0a1.7,1.7 0 1,0 -3.4,0" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M66.5,53m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+        android:pathData="M66.2,51m-1.7,0a1.7,1.7 0 1,0 3.4,0a1.7,1.7 0 1,0 -3.4,0" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M77.5,53m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+        android:pathData="M73.8,51m-1.7,0a1.7,1.7 0 1,0 3.4,0a1.7,1.7 0 1,0 -3.4,0" />
+    <!-- Left & Right analog stick rings -->
+    <path
+        android:fillColor="#1A1A1A"
+        android:strokeColor="#888888"
+        android:strokeWidth="1.6"
+        android:pathData="M45.5,58.6m-3.6,0a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0" />
+    <path
+        android:fillColor="#1A1A1A"
+        android:strokeColor="#888888"
+        android:strokeWidth="1.6"
+        android:pathData="M62.5,58.6m-3.6,0a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0" />
 </vector>

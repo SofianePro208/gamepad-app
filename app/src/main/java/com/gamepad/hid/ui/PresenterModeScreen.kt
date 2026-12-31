@@ -38,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gamepad.hid.R
 import com.gamepad.hid.hid.PresenterKeys
 import com.gamepad.hid.ui.theme.OledColors
 import kotlinx.coroutines.delay
@@ -160,7 +162,9 @@ fun PresenterModeScreen(
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = m.label,
+                                text = stringResource(
+                                    if (m == PresenterTimerMode.COUNTDOWN) R.string.presenter_countdown else R.string.presenter_stopwatch,
+                                ),
                                 color = if (selected) OledColors.White else OledColors.TextSecondary,
                                 fontSize = 10.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -190,12 +194,12 @@ fun PresenterModeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Sensors,
-                        contentDescription = "Air Mouse pointer",
+                        contentDescription = stringResource(R.string.presenter_ptr),
                         tint = if (airMouseEnabled) OledColors.StatusConnected else OledColors.White,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = if (airMouseEnabled) "PTR ON" else "PTR",
+                        text = stringResource(if (airMouseEnabled) R.string.presenter_ptr_on else R.string.presenter_ptr),
                         color = OledColors.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -327,7 +331,7 @@ fun PresenterModeScreen(
                     modifier = Modifier.size(56.dp),
                 )
                 Text(
-                    text = "NEXT SLIDE",
+                    text = stringResource(R.string.presenter_next),
                     color = OledColors.White,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -363,13 +367,13 @@ fun PresenterModeScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                    contentDescription = "Previous Slide",
+                    contentDescription = stringResource(R.string.presenter_prev),
                     tint = OledColors.White,
                     modifier = Modifier.size(34.dp),
                 )
                 Column {
                     Text(
-                        text = "PREVIOUS",
+                        text = stringResource(R.string.presenter_prev),
                         color = OledColors.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -395,7 +399,7 @@ fun PresenterModeScreen(
         ) {
             PresenterUtilityButton(
                 icon = Icons.Outlined.PlayArrow,
-                label = "F5 START",
+                label = stringResource(R.string.presenter_start),
                 active = false,
                 onClick = {
                     haptic()
@@ -405,7 +409,7 @@ fun PresenterModeScreen(
             )
             PresenterUtilityButton(
                 icon = Icons.Outlined.Close,
-                label = "ESC EXIT",
+                label = stringResource(R.string.presenter_exit),
                 active = false,
                 onClick = {
                     haptic()
@@ -416,7 +420,7 @@ fun PresenterModeScreen(
             )
             PresenterUtilityButton(
                 icon = Icons.Outlined.DarkMode,
-                label = "BLACK (B)",
+                label = stringResource(R.string.presenter_black),
                 active = blackScreenActive,
                 onClick = {
                     haptic()
