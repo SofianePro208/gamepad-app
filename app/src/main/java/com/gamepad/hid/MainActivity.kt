@@ -73,7 +73,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringResource
+import com.gamepad.hid.ui.appStr
+import com.gamepad.hid.ui.localizedStr
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -91,6 +92,7 @@ import com.gamepad.hid.hid.OledTimeout
 import com.gamepad.hid.hid.PresenterKeys
 import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.ui.ConnectionDrawerOverlay
+import com.gamepad.hid.ui.CrashReportDialog
 import com.gamepad.hid.ui.GamepadSurface
 import com.gamepad.hid.ui.KeyboardModeScreen
 import com.gamepad.hid.ui.LayoutEditorToolbar
@@ -116,10 +118,17 @@ class MainActivity : ComponentActivity() {
     private var onUserActivitySignal: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        CrashReporter.install(applicationContext)
+        try {
+            enableEdgeToEdge()
+        } catch (_: Throwable) {
+        }
         super.onCreate(savedInstanceState)
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } catch (_: Throwable) {
+        }
         configureDisplayCutoutAndSystemBars()
         updateDisplayRotation()
 
@@ -130,8 +139,11 @@ class MainActivity : ComponentActivity() {
                     onInterceptVolumeKeysChanged = { interceptVolumeKeys = it },
                     onRegisterUserActivityCallback = { cb -> onUserActivitySignal = cb },
                     onApplyOrientation = { orientation ->
-                        if (requestedOrientation != orientation) {
-                            requestedOrientation = orientation
+                        try {
+                            if (requestedOrientation != orientation) {
+                                requestedOrientation = orientation
+                            }
+                        } catch (_: Throwable) {
                         }
                     },
                     onRequestEnableBluetooth = { launchEnableBluetooth() },
@@ -236,38 +248,48 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateDisplayRotation() {
-        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display?.rotation ?: Surface.ROTATION_90
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.rotation
+        val rotation = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.rotation ?: Surface.ROTATION_90
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_90
+            }
+        } catch (_: Throwable) {
+            Surface.ROTATION_90
         }
         viewModel.setDisplayRotation(rotation)
     }
 
     private fun configureDisplayCutoutAndSystemBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        } catch (_: Throwable) {
         }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
     }
 
     private fun hideSystemBars() {
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        try {
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } catch (_: Throwable) {
+        }
     }
 
     private fun launchEnableBluetooth() {
         if (!BluetoothPermissions.hasConnectPermission(this)) return
         try {
             startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -278,7 +300,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
             }
             startActivity(intent)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 }
@@ -426,48 +448,65 @@ private fun GamepadAppContent(
         }
     }
 
+    var pendingCrashLog by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
+
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-        val spoken = matches?.firstOrNull()?.trim().orEmpty()
-        if (spoken.isNotEmpty()) {
-            val sent = viewModel.sendStreamedText(spoken, sourceLabel = "Voice")
-            Toast.makeText(
-                context,
-                context.getString(R.string.toast_voice_chars, sent),
-                Toast.LENGTH_SHORT,
-            ).show()
+        try {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                val sent = viewModel.sendStreamedText(spoken, sourceLabel = "Voice")
+                Toast.makeText(
+                    context,
+                    context.localizedStr(settings.appLanguage, R.string.toast_voice_chars, sent),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        } catch (_: Throwable) {
         }
     }
 
     fun triggerPasteClipboard() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-        if (text.isEmpty()) {
-            viewModel.reportFeedback(context.getString(R.string.toast_clipboard_empty))
-            Toast.makeText(context, context.getString(R.string.toast_clipboard_empty), Toast.LENGTH_SHORT).show()
-            return
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            if (text.isEmpty()) {
+                val emptyMsg = context.localizedStr(settings.appLanguage, R.string.toast_clipboard_empty)
+                viewModel.reportFeedback(emptyMsg)
+                Toast.makeText(context, emptyMsg, Toast.LENGTH_SHORT).show()
+                return
+            }
+            val sent = viewModel.sendStreamedText(text, sourceLabel = "Paste")
+            val msg = if (sent > 0) {
+                context.localizedStr(settings.appLanguage, R.string.toast_pasted_chars, sent)
+            } else {
+                context.localizedStr(settings.appLanguage, R.string.toast_no_ascii)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {
         }
-        val sent = viewModel.sendStreamedText(text, sourceLabel = "Paste")
-        val msg = if (sent > 0) {
-            context.getString(R.string.toast_pasted_chars, sent)
-        } else {
-            context.getString(R.string.toast_no_ascii)
-        }
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     fun triggerVoiceInput() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.toast_voice_prompt))
+            putExtra(RecognizerIntent.EXTRA_PROMPT, context.localizedStr(settings.appLanguage, R.string.toast_voice_prompt))
         }
         try {
             speechLauncher.launch(intent)
         } catch (_: ActivityNotFoundException) {
-            viewModel.reportFeedback(context.getString(R.string.toast_no_speech))
-            Toast.makeText(context, context.getString(R.string.toast_no_speech), Toast.LENGTH_SHORT).show()
+            val msg = context.localizedStr(settings.appLanguage, R.string.toast_no_speech)
+            viewModel.reportFeedback(msg)
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {
+            val msg = context.localizedStr(settings.appLanguage, R.string.toast_no_speech)
+            viewModel.reportFeedback(msg)
+            try {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -571,7 +610,7 @@ private fun GamepadAppContent(
                             .background(OledColors.StatusError),
                     )
                     Text(
-                        text = stringResource(R.string.rec_macro_banner, recordingMacroSlot ?: 1),
+                        text = appStr(R.string.rec_macro_banner, recordingMacroSlot ?: 1),
                         color = OledColors.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -616,7 +655,7 @@ private fun GamepadAppContent(
                             } else {
                                 modeIcon(settings.controllerMode)
                             },
-                            contentDescription = stringResource(R.string.cd_switch_mode),
+                            contentDescription = appStr(R.string.cd_switch_mode),
                             tint = OledColors.White,
                             modifier = Modifier
                                 .size(16.dp)
@@ -646,7 +685,7 @@ private fun GamepadAppContent(
                         }
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.cd_open_settings),
+                            contentDescription = appStr(R.string.cd_open_settings),
                             tint = OledColors.White,
                             modifier = Modifier
                                 .size(16.dp)
@@ -724,7 +763,7 @@ private fun GamepadAppContent(
                         )
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.cd_open_settings),
+                            contentDescription = appStr(R.string.cd_open_settings),
                             tint = OledColors.White,
                             modifier = Modifier.size(16.dp),
                         )
@@ -858,12 +897,15 @@ private fun GamepadAppContent(
             onAutoReconnectChange = viewModel::setAutoReconnectLastDevice,
             onWakeWolTarget = { target ->
                 viewModel.sendWolPacket(target) { ok, err ->
-                    val msg = if (ok) {
-                        context.getString(R.string.wol_sent, target.name)
-                    } else {
-                        context.getString(R.string.wol_failed, target.name, err ?: "error")
+                    try {
+                        val msg = if (ok) {
+                            context.localizedStr(settings.appLanguage, R.string.wol_sent, target.name)
+                        } else {
+                            context.localizedStr(settings.appLanguage, R.string.wol_failed, target.name, err ?: "error")
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    } catch (_: Throwable) {
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             },
             onAddWolTarget = viewModel::addWolTarget,
@@ -927,6 +969,17 @@ private fun GamepadAppContent(
             onToggleUdpStreaming = viewModel::toggleUdpStreaming,
             onShowLiveDebugChange = viewModel::setShowLiveDebug,
         )
+
+        val crashLog = pendingCrashLog
+        if (crashLog != null) {
+            CrashReportDialog(
+                stackTrace = crashLog,
+                onDismiss = {
+                    CrashReporter.clearLastCrash(context)
+                    pendingCrashLog = null
+                },
+            )
+        }
     }
 }
 

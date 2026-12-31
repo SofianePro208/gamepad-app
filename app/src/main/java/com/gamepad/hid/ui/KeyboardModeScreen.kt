@@ -38,7 +38,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -123,14 +122,14 @@ fun KeyboardModeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.kb_title),
+                    text = appStr(R.string.kb_title),
                     color = OledColors.TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 1.sp,
                 )
                 Text(
-                    text = stringResource(R.string.kb_clear),
+                    text = appStr(R.string.kb_clear),
                     color = OledColors.TextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -146,7 +145,7 @@ fun KeyboardModeScreen(
             }
 
             Text(
-                text = recentBuffer.ifEmpty { stringResource(R.string.kb_placeholder) },
+                text = recentBuffer.ifEmpty { appStr(R.string.kb_placeholder) },
                 color = if (recentBuffer.isEmpty()) OledColors.TextSecondary.copy(alpha = 0.6f) else OledColors.White,
                 fontSize = 15.sp,
                 fontFamily = FontFamily.Monospace,
@@ -193,7 +192,7 @@ fun KeyboardModeScreen(
             ) {
                 if (fieldValue.text == IME_SENTINEL) {
                     Text(
-                        text = stringResource(R.string.kb_tap_hint),
+                        text = appStr(R.string.kb_tap_hint),
                         color = OledColors.TextSecondary,
                         fontSize = 13.sp,
                     )

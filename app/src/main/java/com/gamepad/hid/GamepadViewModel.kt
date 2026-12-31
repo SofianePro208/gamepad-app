@@ -101,7 +101,11 @@ data class GamepadSettings(
 )
 
 class GamepadViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = try {
+        application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    } catch (_: Throwable) {
+        null
+    }
 
     val bluetoothEngine = BluetoothHidEngine(application)
     val rumbleController = RumbleController(application)
@@ -200,53 +204,60 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         val current = _settings.value
-        gyroMouse.setSensitivity(current.mouseSensitivity)
-        gyroGamepad.updateConfig(current.gyroStickMode, current.gyroSensitivity, displayRotation)
-        rumbleController.setEnabled(current.rumbleEnabled)
-        bluetoothEngine.updateSettings(
-            mappingProfile = current.mappingProfile,
-            analogTriggersEnabled = current.analogTriggersEnabled,
-            deadzone = current.deadzone,
-            sensitivityCurve = current.sensitivityCurve,
-            transportEnabled = current.connectionMode != ConnectionMode.UDP,
-        )
-        bluetoothEngine.start()
+        try {
+            gyroMouse.setSensitivity(current.mouseSensitivity)
+            gyroGamepad.updateConfig(current.gyroStickMode, current.gyroSensitivity, displayRotation)
+            rumbleController.setEnabled(current.rumbleEnabled)
+            bluetoothEngine.updateSettings(
+                mappingProfile = current.mappingProfile,
+                analogTriggersEnabled = current.analogTriggersEnabled,
+                deadzone = current.deadzone,
+                sensitivityCurve = current.sensitivityCurve,
+                transportEnabled = current.connectionMode != ConnectionMode.UDP,
+            )
+            bluetoothEngine.start()
+        } catch (_: Throwable) {
+        }
 
         // Track recently connected hosts and optionally auto-reconnect to last host on launch.
         viewModelScope.launch {
             var lastRecordedAddress: String? = null
             bluetoothEngine.uiState.collect { bt ->
-                val connected = bt.connectedDevice
-                if (connected != null) {
-                    autoReconnectAttempted = true
-                    if (connected.address != lastRecordedAddress) {
-                        lastRecordedAddress = connected.address
-                        val updated = RecentHostsStore.recordConnection(
-                            existing = _recentHosts.value,
-                            address = connected.address,
-                            name = connected.name,
-                            timestampMs = System.currentTimeMillis(),
-                        )
-                        _recentHosts.value = updated
-                        persistRecentHosts(updated)
-                    }
-                } else {
-                    lastRecordedAddress = null
-                    val shouldAutoReconnect = _settings.value.autoReconnectLastDevice &&
-                        !autoReconnectAttempted &&
-                        bt.isProfileReady &&
-                        bt.isBluetoothEnabled &&
-                        bt.connectionState == HidConnectionState.WAITING_FOR_HOST &&
-                        _settings.value.connectionMode != ConnectionMode.UDP
-                    if (shouldAutoReconnect) {
-                        val lastHost = _recentHosts.value.firstOrNull { entry ->
-                            bt.bondedDevices.any { it.address.equals(entry.address, ignoreCase = true) }
+                try {
+                    val connected = bt.connectedDevice
+                    if (connected != null) {
+                        autoReconnectAttempted = true
+                        if (connected.address != lastRecordedAddress) {
+                            lastRecordedAddress = connected.address
+                            val updated = RecentHostsStore.recordConnection(
+                                existing = _recentHosts.value,
+                                address = connected.address,
+                                name = connected.name,
+                                timestampMs = System.currentTimeMillis(),
+                            )
+                            _recentHosts.value = updated
+                            persistRecentHosts(updated)
                         }
-                        if (lastHost != null) {
-                            autoReconnectAttempted = true
-                            bluetoothEngine.connectToHost(lastHost.address)
+                    } else {
+                        lastRecordedAddress = null
+                        val shouldAutoReconnect = _settings.value.autoReconnectLastDevice &&
+                            !autoReconnectAttempted &&
+                            bt.hasPermissions &&
+                            bt.isProfileReady &&
+                            bt.isBluetoothEnabled &&
+                            bt.connectionState == HidConnectionState.WAITING_FOR_HOST &&
+                            _settings.value.connectionMode != ConnectionMode.UDP
+                        if (shouldAutoReconnect) {
+                            val lastHost = _recentHosts.value.firstOrNull { entry ->
+                                bt.bondedDevices.any { it.address.equals(entry.address, ignoreCase = true) }
+                            }
+                            if (lastHost != null) {
+                                autoReconnectAttempted = true
+                                bluetoothEngine.connectToHost(lastHost.address)
+                            }
                         }
                     }
+                } catch (_: Throwable) {
                 }
             }
         }
@@ -677,15 +688,21 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun sendWolPacket(target: WolTarget, onResult: (ok: Boolean, error: String?) -> Unit) {
-        viewModelScope.launch {
-            val result = WakeOnLan.sendMagicPacket(target)
-            if (result.isSuccess) {
-                _wolStatusMessage.value = "WoL → ${target.name} (${target.mac})"
-                onResult(true, null)
-            } else {
-                val err = result.exceptionOrNull()?.message ?: "network error"
-                _wolStatusMessage.value = "WoL failed: $err"
-                onResult(false, err)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val result = try {
+                WakeOnLan.sendMagicPacket(target)
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (result.isSuccess) {
+                    _wolStatusMessage.value = "WoL → ${target.name} (${target.mac})"
+                    onResult(true, null)
+                } else {
+                    val err = result.exceptionOrNull()?.message ?: "network error"
+                    _wolStatusMessage.value = "WoL failed: $err"
+                    onResult(false, err)
+                }
             }
         }
     }
@@ -824,153 +841,198 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // ---- SharedPreferences Persistence ----
-    private fun loadActiveLayout(): GamepadLayoutProfile =
-        GamepadLayoutProfile.deserialize(prefs.getString(KEY_ACTIVE_LAYOUT, null))
+    // ---- SharedPreferences Safe Helpers & Persistence ----
+    private fun safeGetString(key: String, default: String? = null): String? = try {
+        prefs?.getString(key, default) ?: default
+    } catch (_: Throwable) {
+        default
+    }
+
+    private fun safeGetBoolean(key: String, default: Boolean): Boolean = try {
+        prefs?.getBoolean(key, default) ?: default
+    } catch (_: Throwable) {
+        default
+    }
+
+    private fun safeGetInt(key: String, default: Int): Int = try {
+        prefs?.getInt(key, default) ?: default
+    } catch (_: Throwable) {
+        default
+    }
+
+    private fun safeGetFloat(key: String, default: Float): Float = try {
+        val v = prefs?.getFloat(key, default) ?: default
+        if (v.isFinite()) v else default
+    } catch (_: Throwable) {
+        default
+    }
+
+    private fun safeEdit(block: android.content.SharedPreferences.Editor.() -> Unit) {
+        try {
+            val p = prefs ?: return
+            p.edit().apply(block).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadActiveLayout(): GamepadLayoutProfile = try {
+        GamepadLayoutProfile.deserialize(safeGetString(KEY_ACTIVE_LAYOUT))
             ?: GamepadPresets.DEFAULT
-
-    private fun persistActiveLayout(profile: GamepadLayoutProfile) {
-        prefs.edit().putString(KEY_ACTIVE_LAYOUT, profile.serialize()).apply()
+    } catch (_: Throwable) {
+        GamepadPresets.DEFAULT
     }
 
-    private fun loadCustomProfiles(): List<GamepadLayoutProfile> {
-        val raw = prefs.getString(KEY_CUSTOM_PROFILES, null) ?: return emptyList()
-        return raw.split("\n").mapNotNull { GamepadLayoutProfile.deserialize(it) }
+    private fun persistActiveLayout(profile: GamepadLayoutProfile) = safeEdit {
+        putString(KEY_ACTIVE_LAYOUT, profile.serialize())
     }
 
-    private fun persistCustomProfiles(list: List<GamepadLayoutProfile>) {
-        prefs.edit().putString(KEY_CUSTOM_PROFILES, list.joinToString("\n") { it.serialize() }).apply()
+    private fun loadCustomProfiles(): List<GamepadLayoutProfile> = try {
+        val raw = safeGetString(KEY_CUSTOM_PROFILES) ?: return emptyList()
+        raw.split("\n").mapNotNull { GamepadLayoutProfile.deserialize(it) }
+    } catch (_: Throwable) {
+        emptyList()
     }
 
-    private fun loadMacro(slot: Int): GamepadMacro =
-        GamepadMacro.deserialize(prefs.getString(if (slot == 1) KEY_MACRO_1 else KEY_MACRO_2, null), slot)
+    private fun persistCustomProfiles(list: List<GamepadLayoutProfile>) = safeEdit {
+        putString(KEY_CUSTOM_PROFILES, list.joinToString("\n") { it.serialize() })
+    }
+
+    private fun loadMacro(slot: Int): GamepadMacro = try {
+        GamepadMacro.deserialize(safeGetString(if (slot == 1) KEY_MACRO_1 else KEY_MACRO_2), slot)
             ?: GamepadMacro(slot, "M$slot")
-
-    private fun persistMacro(macro: GamepadMacro) {
-        prefs.edit()
-            .putString(if (macro.slot == 1) KEY_MACRO_1 else KEY_MACRO_2, macro.serialize())
-            .apply()
+    } catch (_: Throwable) {
+        GamepadMacro(slot, "M$slot")
     }
 
-    private fun loadCustomShortcuts(): List<CustomShortcut> {
+    private fun persistMacro(macro: GamepadMacro) = safeEdit {
+        putString(if (macro.slot == 1) KEY_MACRO_1 else KEY_MACRO_2, macro.serialize())
+    }
+
+    private fun loadCustomShortcuts(): List<CustomShortcut> = try {
         val defaults = CustomShortcut.defaults()
-        val raw = prefs.getString(KEY_CUSTOM_SHORTCUTS, null) ?: return defaults
+        val raw = safeGetString(KEY_CUSTOM_SHORTCUTS) ?: return defaults
         val parsed = raw.split("\n").mapIndexedNotNull { idx, line ->
             CustomShortcut.deserialize(line, fallbackSlot = idx + 1)
         }
-        return if (parsed.isEmpty()) defaults else {
+        if (parsed.isEmpty()) defaults else {
             defaults.map { def -> parsed.find { it.slot == def.slot } ?: def }
         }
+    } catch (_: Throwable) {
+        CustomShortcut.defaults()
     }
 
-    private fun persistCustomShortcuts(list: List<CustomShortcut>) {
-        prefs.edit()
-            .putString(KEY_CUSTOM_SHORTCUTS, list.joinToString("\n") { it.serialize() })
-            .apply()
+    private fun persistCustomShortcuts(list: List<CustomShortcut>) = safeEdit {
+        putString(KEY_CUSTOM_SHORTCUTS, list.joinToString("\n") { it.serialize() })
     }
 
-    private fun loadRecentHosts(): List<RecentHost> =
-        RecentHostsStore.deserializeList(prefs.getString(KEY_RECENT_HOSTS, null))
-
-    private fun persistRecentHosts(list: List<RecentHost>) {
-        prefs.edit().putString(KEY_RECENT_HOSTS, RecentHostsStore.serializeList(list)).apply()
+    private fun loadRecentHosts(): List<RecentHost> = try {
+        RecentHostsStore.deserializeList(safeGetString(KEY_RECENT_HOSTS))
+    } catch (_: Throwable) {
+        emptyList()
     }
 
-    private fun loadWolTargets(): List<WolTarget> =
-        WakeOnLan.deserializeList(prefs.getString(KEY_WOL_TARGETS, null))
-
-    private fun persistWolTargets(list: List<WolTarget>) {
-        prefs.edit().putString(KEY_WOL_TARGETS, WakeOnLan.serializeList(list)).apply()
+    private fun persistRecentHosts(list: List<RecentHost>) = safeEdit {
+        putString(KEY_RECENT_HOSTS, RecentHostsStore.serializeList(list))
     }
 
-    private fun loadSettings(): GamepadSettings {
-        val controllerMode = prefs.getString(KEY_CONTROLLER_MODE, null)
+    private fun loadWolTargets(): List<WolTarget> = try {
+        WakeOnLan.deserializeList(safeGetString(KEY_WOL_TARGETS))
+    } catch (_: Throwable) {
+        emptyList()
+    }
+
+    private fun persistWolTargets(list: List<WolTarget>) = safeEdit {
+        putString(KEY_WOL_TARGETS, WakeOnLan.serializeList(list))
+    }
+
+    private fun loadSettings(): GamepadSettings = try {
+        val controllerMode = safeGetString(KEY_CONTROLLER_MODE)
             ?.let { name -> ControllerMode.entries.find { it.name == name } }
             ?: ControllerMode.GAMEPAD
-        val orientationMode = prefs.getString(KEY_ORIENTATION_MODE, null)
+        val orientationMode = safeGetString(KEY_ORIENTATION_MODE)
             ?.let { name -> OrientationMode.entries.find { it.name == name } }
             ?: OrientationMode.AUTO
-        val connectionMode = prefs.getString(KEY_CONNECTION_MODE, null)
+        val connectionMode = safeGetString(KEY_CONNECTION_MODE)
             ?.let { name -> ConnectionMode.entries.find { it.name == name } }
             ?: ConnectionMode.BLUETOOTH
-        val profile = prefs.getString(KEY_MAPPING_PROFILE, null)
+        val profile = safeGetString(KEY_MAPPING_PROFILE)
             ?.let { name -> ButtonMappingProfile.entries.find { it.name == name } }
             ?: ButtonMappingProfile.ANDROID_LINUX_STANDARD
-        val volumeMap = prefs.getString(KEY_VOLUME_MAP, null)
+        val volumeMap = safeGetString(KEY_VOLUME_MAP)
             ?.let { name -> VolumeKeyMapping.entries.find { it.name == name } }
             ?: VolumeKeyMapping.OFF
-        val gyroMode = prefs.getString(KEY_GYRO_MODE, null)
+        val gyroMode = safeGetString(KEY_GYRO_MODE)
             ?.let { name -> GyroStickMode.entries.find { it.name == name } }
             ?: GyroStickMode.OFF
-        return GamepadSettings(
+        GamepadSettings(
             controllerMode = controllerMode,
             orientationMode = orientationMode,
             connectionMode = connectionMode,
             mappingProfile = profile,
-            analogTriggersEnabled = prefs.getBoolean(KEY_ANALOG_TRIGGERS, true),
-            hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
-            rumbleEnabled = prefs.getBoolean(KEY_RUMBLE, true),
-            deadzone = prefs.getFloat(KEY_DEADZONE, 0.08f).coerceIn(0f, 0.35f),
-            sensitivityCurve = prefs.getFloat(KEY_SENS_CURVE, 1.0f).coerceIn(0.5f, 2.5f),
-            floatingSticks = prefs.getBoolean(KEY_FLOATING_STICKS, false),
+            analogTriggersEnabled = safeGetBoolean(KEY_ANALOG_TRIGGERS, true),
+            hapticsEnabled = safeGetBoolean(KEY_HAPTICS, true),
+            rumbleEnabled = safeGetBoolean(KEY_RUMBLE, true),
+            deadzone = safeGetFloat(KEY_DEADZONE, 0.08f).coerceIn(0f, 0.35f),
+            sensitivityCurve = safeGetFloat(KEY_SENS_CURVE, 1.0f).coerceIn(0.5f, 2.5f),
+            floatingSticks = safeGetBoolean(KEY_FLOATING_STICKS, false),
             volumeKeyMapping = volumeMap,
             gyroStickMode = gyroMode,
-            gyroSensitivity = prefs.getFloat(KEY_GYRO_SENS, 1.4f).coerceIn(0.4f, 3.0f),
-            gyroOnlyWhileLtHeld = prefs.getBoolean(KEY_GYRO_LT_ONLY, false),
-            triggerHoldEnabled = prefs.getBoolean(KEY_TRIGGER_HOLD, false),
-            turboEnabled = prefs.getBoolean(KEY_TURBO_ENABLED, false),
-            turboRateHz = prefs.getInt(KEY_TURBO_HZ, 12).coerceIn(5, 20),
-            turboButtonsMask = prefs.getInt(KEY_TURBO_MASK, GamepadButton.A.stateBit or GamepadButton.B.stateBit),
-            mirrorLayout = prefs.getBoolean(KEY_MIRROR_LAYOUT, false),
-            remoteBackAsEscape = prefs.getBoolean(KEY_REMOTE_BACK_ESC, false),
-            mouseSensitivity = prefs.getFloat(KEY_MOUSE_SENSITIVITY, 1.4f).coerceIn(0.4f, 3.5f),
-            pasteInterKeyDelayMs = prefs.getInt(KEY_PASTE_DELAY_MS, 15).coerceIn(5, 50),
-            presenterVolumeKeys = prefs.getBoolean(KEY_PRESENTER_VOL_KEYS, true),
-            autoReconnectLastDevice = prefs.getBoolean(KEY_AUTO_RECONNECT, true),
-            oledTimeout = OledTimeout.fromName(prefs.getString(KEY_OLED_TIMEOUT, null)),
-            edgeGuardMarginDp = prefs.getInt(KEY_EDGE_GUARD_DP, 0)
+            gyroSensitivity = safeGetFloat(KEY_GYRO_SENS, 1.4f).coerceIn(0.4f, 3.0f),
+            gyroOnlyWhileLtHeld = safeGetBoolean(KEY_GYRO_LT_ONLY, false),
+            triggerHoldEnabled = safeGetBoolean(KEY_TRIGGER_HOLD, false),
+            turboEnabled = safeGetBoolean(KEY_TURBO_ENABLED, false),
+            turboRateHz = safeGetInt(KEY_TURBO_HZ, 12).coerceIn(5, 20),
+            turboButtonsMask = safeGetInt(KEY_TURBO_MASK, GamepadButton.A.stateBit or GamepadButton.B.stateBit),
+            mirrorLayout = safeGetBoolean(KEY_MIRROR_LAYOUT, false),
+            remoteBackAsEscape = safeGetBoolean(KEY_REMOTE_BACK_ESC, false),
+            mouseSensitivity = safeGetFloat(KEY_MOUSE_SENSITIVITY, 1.4f).coerceIn(0.4f, 3.5f),
+            pasteInterKeyDelayMs = safeGetInt(KEY_PASTE_DELAY_MS, 15).coerceIn(5, 50),
+            presenterVolumeKeys = safeGetBoolean(KEY_PRESENTER_VOL_KEYS, true),
+            autoReconnectLastDevice = safeGetBoolean(KEY_AUTO_RECONNECT, true),
+            oledTimeout = OledTimeout.fromName(safeGetString(KEY_OLED_TIMEOUT)),
+            edgeGuardMarginDp = safeGetInt(KEY_EDGE_GUARD_DP, 0)
                 .coerceIn(EdgeMistouchGuard.MIN_MARGIN_DP, EdgeMistouchGuard.MAX_MARGIN_DP),
-            appLanguage = AppLanguage.fromName(prefs.getString(KEY_APP_LANGUAGE, null)),
-            udpHost = prefs.getString(KEY_UDP_HOST, "192.168.1.100") ?: "192.168.1.100",
-            udpPort = prefs.getString(KEY_UDP_PORT, DEFAULT_UDP_PORT.toString())
+            appLanguage = AppLanguage.fromName(safeGetString(KEY_APP_LANGUAGE)),
+            udpHost = safeGetString(KEY_UDP_HOST, "192.168.1.100") ?: "192.168.1.100",
+            udpPort = safeGetString(KEY_UDP_PORT, DEFAULT_UDP_PORT.toString())
                 ?: DEFAULT_UDP_PORT.toString(),
-            showLiveDebug = prefs.getBoolean(KEY_SHOW_DEBUG, false),
+            showLiveDebug = safeGetBoolean(KEY_SHOW_DEBUG, false),
         )
+    } catch (_: Throwable) {
+        GamepadSettings()
     }
 
-    private fun persistSettings(s: GamepadSettings) {
-        prefs.edit()
-            .putString(KEY_CONTROLLER_MODE, s.controllerMode.name)
-            .putString(KEY_ORIENTATION_MODE, s.orientationMode.name)
-            .putString(KEY_CONNECTION_MODE, s.connectionMode.name)
-            .putString(KEY_MAPPING_PROFILE, s.mappingProfile.name)
-            .putBoolean(KEY_ANALOG_TRIGGERS, s.analogTriggersEnabled)
-            .putBoolean(KEY_HAPTICS, s.hapticsEnabled)
-            .putBoolean(KEY_RUMBLE, s.rumbleEnabled)
-            .putFloat(KEY_DEADZONE, s.deadzone)
-            .putFloat(KEY_SENS_CURVE, s.sensitivityCurve)
-            .putBoolean(KEY_FLOATING_STICKS, s.floatingSticks)
-            .putString(KEY_VOLUME_MAP, s.volumeKeyMapping.name)
-            .putString(KEY_GYRO_MODE, s.gyroStickMode.name)
-            .putFloat(KEY_GYRO_SENS, s.gyroSensitivity)
-            .putBoolean(KEY_GYRO_LT_ONLY, s.gyroOnlyWhileLtHeld)
-            .putBoolean(KEY_TRIGGER_HOLD, s.triggerHoldEnabled)
-            .putBoolean(KEY_TURBO_ENABLED, s.turboEnabled)
-            .putInt(KEY_TURBO_HZ, s.turboRateHz)
-            .putInt(KEY_TURBO_MASK, s.turboButtonsMask)
-            .putBoolean(KEY_MIRROR_LAYOUT, s.mirrorLayout)
-            .putBoolean(KEY_REMOTE_BACK_ESC, s.remoteBackAsEscape)
-            .putFloat(KEY_MOUSE_SENSITIVITY, s.mouseSensitivity)
-            .putInt(KEY_PASTE_DELAY_MS, s.pasteInterKeyDelayMs)
-            .putBoolean(KEY_PRESENTER_VOL_KEYS, s.presenterVolumeKeys)
-            .putBoolean(KEY_AUTO_RECONNECT, s.autoReconnectLastDevice)
-            .putString(KEY_OLED_TIMEOUT, s.oledTimeout.name)
-            .putInt(KEY_EDGE_GUARD_DP, s.edgeGuardMarginDp)
-            .putString(KEY_APP_LANGUAGE, s.appLanguage.name)
-            .putString(KEY_UDP_HOST, s.udpHost)
-            .putString(KEY_UDP_PORT, s.udpPort)
-            .putBoolean(KEY_SHOW_DEBUG, s.showLiveDebug)
-            .apply()
+    private fun persistSettings(s: GamepadSettings) = safeEdit {
+        putString(KEY_CONTROLLER_MODE, s.controllerMode.name)
+        putString(KEY_ORIENTATION_MODE, s.orientationMode.name)
+        putString(KEY_CONNECTION_MODE, s.connectionMode.name)
+        putString(KEY_MAPPING_PROFILE, s.mappingProfile.name)
+        putBoolean(KEY_ANALOG_TRIGGERS, s.analogTriggersEnabled)
+        putBoolean(KEY_HAPTICS, s.hapticsEnabled)
+        putBoolean(KEY_RUMBLE, s.rumbleEnabled)
+        putFloat(KEY_DEADZONE, s.deadzone)
+        putFloat(KEY_SENS_CURVE, s.sensitivityCurve)
+        putBoolean(KEY_FLOATING_STICKS, s.floatingSticks)
+        putString(KEY_VOLUME_MAP, s.volumeKeyMapping.name)
+        putString(KEY_GYRO_MODE, s.gyroStickMode.name)
+        putFloat(KEY_GYRO_SENS, s.gyroSensitivity)
+        putBoolean(KEY_GYRO_LT_ONLY, s.gyroOnlyWhileLtHeld)
+        putBoolean(KEY_TRIGGER_HOLD, s.triggerHoldEnabled)
+        putBoolean(KEY_TURBO_ENABLED, s.turboEnabled)
+        putInt(KEY_TURBO_HZ, s.turboRateHz)
+        putInt(KEY_TURBO_MASK, s.turboButtonsMask)
+        putBoolean(KEY_MIRROR_LAYOUT, s.mirrorLayout)
+        putBoolean(KEY_REMOTE_BACK_ESC, s.remoteBackAsEscape)
+        putFloat(KEY_MOUSE_SENSITIVITY, s.mouseSensitivity)
+        putInt(KEY_PASTE_DELAY_MS, s.pasteInterKeyDelayMs)
+        putBoolean(KEY_PRESENTER_VOL_KEYS, s.presenterVolumeKeys)
+        putBoolean(KEY_AUTO_RECONNECT, s.autoReconnectLastDevice)
+        putString(KEY_OLED_TIMEOUT, s.oledTimeout.name)
+        putInt(KEY_EDGE_GUARD_DP, s.edgeGuardMarginDp)
+        putString(KEY_APP_LANGUAGE, s.appLanguage.name)
+        putString(KEY_UDP_HOST, s.udpHost)
+        putString(KEY_UDP_PORT, s.udpPort)
+        putBoolean(KEY_SHOW_DEBUG, s.showLiveDebug)
     }
 
     override fun onCleared() {

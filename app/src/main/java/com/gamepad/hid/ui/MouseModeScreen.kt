@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,9 +136,9 @@ fun MouseModeScreen(
                 )
                 Text(
                     text = when {
-                        !airMouseAvailable -> stringResource(R.string.mouse_air_na)
-                        airMouseEnabled -> stringResource(R.string.mouse_air_on)
-                        else -> stringResource(R.string.mouse_air_off)
+                        !airMouseAvailable -> appStr(R.string.mouse_air_na)
+                        airMouseEnabled -> appStr(R.string.mouse_air_on)
+                        else -> appStr(R.string.mouse_air_off)
                     },
                     color = OledColors.White,
                     fontSize = 11.sp,
@@ -149,7 +148,7 @@ fun MouseModeScreen(
             }
 
             Text(
-                text = if (isDragHolding) stringResource(R.string.mouse_dragging) else "SENS ${"%.1f".format(sensitivity)}x",
+                text = if (isDragHolding) appStr(R.string.mouse_dragging) else "SENS ${"%.1f".format(sensitivity)}x",
                 color = if (isDragHolding) OledColors.StatusConnected else OledColors.TextSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -339,7 +338,7 @@ fun MouseModeScreen(
             }
 
             Text(
-                text = stringResource(R.string.mouse_hint),
+                text = appStr(R.string.mouse_hint),
                 color = OledColors.TextSecondary.copy(alpha = 0.65f),
                 fontSize = 10.sp,
                 modifier = Modifier
@@ -356,7 +355,7 @@ fun MouseModeScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MouseClickButton(
-                label = stringResource(R.string.mouse_left),
+                label = appStr(R.string.mouse_left),
                 hapticsEnabled = hapticsEnabled,
                 onPress = {
                     dedicatedButtonsMask = dedicatedButtonsMask or MouseButtons.LEFT
@@ -369,7 +368,7 @@ fun MouseModeScreen(
                 modifier = Modifier.weight(2f),
             )
             MouseClickButton(
-                label = stringResource(R.string.mouse_mid),
+                label = appStr(R.string.mouse_mid),
                 hapticsEnabled = hapticsEnabled,
                 onPress = {
                     dedicatedButtonsMask = dedicatedButtonsMask or MouseButtons.MIDDLE
@@ -382,7 +381,7 @@ fun MouseModeScreen(
                 modifier = Modifier.weight(1f),
             )
             MouseClickButton(
-                label = stringResource(R.string.mouse_right),
+                label = appStr(R.string.mouse_right),
                 hapticsEnabled = hapticsEnabled,
                 onPress = {
                     dedicatedButtonsMask = dedicatedButtonsMask or MouseButtons.RIGHT

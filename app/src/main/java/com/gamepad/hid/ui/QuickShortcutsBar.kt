@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -118,11 +117,11 @@ fun ProductivityToolsBar(
         ) {
             Icon(
                 imageVector = Icons.Outlined.ContentPaste,
-                contentDescription = stringResource(R.string.quick_paste),
+                contentDescription = appStr(R.string.quick_paste),
                 tint = OledColors.White,
                 modifier = Modifier.size(15.dp),
             )
-            Text(stringResource(R.string.quick_paste), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(appStr(R.string.quick_paste), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 1-tap Voice-to-HID Speech Input
@@ -142,11 +141,11 @@ fun ProductivityToolsBar(
         ) {
             Icon(
                 imageVector = Icons.Outlined.Mic,
-                contentDescription = stringResource(R.string.quick_voice),
+                contentDescription = appStr(R.string.quick_voice),
                 tint = OledColors.White,
                 modifier = Modifier.size(16.dp),
             )
-            Text(stringResource(R.string.quick_voice), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(appStr(R.string.quick_voice), color = OledColors.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // 3 user-customizable shortcut slots (highlighted subtly when configured)
@@ -178,8 +177,8 @@ fun ProductivityToolsBar(
         // Built-in PC / TV shortcuts
         for (action in BUILT_IN_SHORTCUTS) {
             val label = when (action) {
-                is QuickBarAction.Key -> action.labelRes?.let { stringResource(it) } ?: action.label
-                is QuickBarAction.Consumer -> stringResource(action.labelRes)
+                is QuickBarAction.Key -> action.labelRes?.let { appStr(it) } ?: action.label
+                is QuickBarAction.Consumer -> appStr(action.labelRes)
             }
             Box(
                 modifier = Modifier

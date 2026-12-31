@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,10 +35,10 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun localizedPresetName(name: String): String = when (name.lowercase()) {
-    "default" -> stringResource(R.string.preset_default)
-    "football" -> stringResource(R.string.preset_football)
-    "racing" -> stringResource(R.string.preset_racing)
-    "retro" -> stringResource(R.string.preset_retro)
+    "default" -> appStr(R.string.preset_default)
+    "football" -> appStr(R.string.preset_football)
+    "racing" -> appStr(R.string.preset_racing)
+    "retro" -> appStr(R.string.preset_retro)
     else -> name
 }
 
@@ -79,7 +78,7 @@ fun LayoutEditorToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(R.string.editor_title),
+                text = appStr(R.string.editor_title),
                 color = OledColors.StatusConnected,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -95,12 +94,12 @@ fun LayoutEditorToolbar(
                 )
             }
             EditorChip(
-                label = stringResource(if (mirrorLayout) R.string.editor_mirrored else R.string.editor_mirror),
+                label = appStr(if (mirrorLayout) R.string.editor_mirrored else R.string.editor_mirror),
                 selected = mirrorLayout,
                 onClick = onToggleMirror,
             )
-            EditorChip(label = stringResource(R.string.btn_save), selected = false, onClick = onSaveCustomProfile)
-            EditorChip(label = stringResource(R.string.btn_reset), selected = false, onClick = onResetDefault)
+            EditorChip(label = appStr(R.string.btn_save), selected = false, onClick = onSaveCustomProfile)
+            EditorChip(label = appStr(R.string.btn_reset), selected = false, onClick = onResetDefault)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -108,7 +107,7 @@ fun LayoutEditorToolbar(
                     .clickable(onClick = onDone)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             ) {
-                Text(stringResource(R.string.btn_done), color = OledColors.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(appStr(R.string.btn_done), color = OledColors.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -165,14 +164,14 @@ fun LayoutEditorToolbar(
                 )
 
                 EditorChip(
-                    label = stringResource(if (p.visible) R.string.btn_hide else R.string.btn_show),
+                    label = appStr(if (p.visible) R.string.btn_hide else R.string.btn_show),
                     selected = !p.visible,
                     onClick = { onUpdatePlacement(selectedControl, p.copy(visible = !p.visible)) },
                 )
             }
         } else {
             Text(
-                text = stringResource(R.string.editor_hint),
+                text = appStr(R.string.editor_hint),
                 color = OledColors.TextSecondary,
                 fontSize = 10.sp,
             )

@@ -118,4 +118,21 @@ class Phase3Test {
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromName("unknown"))
         assertNotNull(AppLanguage.ENGLISH.tag)
     }
+
+    @Test
+    fun crashReporterFormatsStackTraceWithDeviceMetadata() {
+        val report = CrashReporter.formatCrashReport(
+            threadName = "main",
+            throwable = IllegalStateException("Test BT failure"),
+            manufacturer = "TestMfg",
+            model = "TestPhone",
+            sdkInt = 34,
+            appVersion = "1.0.0",
+            timestampMs = 1700000000000L,
+        )
+        assertTrue(report.contains("App: v1.0.0 (SDK 34)"))
+        assertTrue(report.contains("Device: TestMfg TestPhone"))
+        assertTrue(report.contains("Thread: main"))
+        assertTrue(report.contains("IllegalStateException: Test BT failure"))
+    }
 }

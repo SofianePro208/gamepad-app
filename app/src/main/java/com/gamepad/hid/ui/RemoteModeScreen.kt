@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -116,7 +115,7 @@ fun RemoteModeScreen(
             }
 
             Text(
-                text = stringResource(R.string.remote_title),
+                text = appStr(R.string.remote_title),
                 color = OledColors.TextSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -132,7 +131,7 @@ fun RemoteModeScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.VolumeMute,
-                    contentDescription = stringResource(R.string.sc_sys_mute),
+                    contentDescription = appStr(R.string.sc_sys_mute),
                     tint = OledColors.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -214,7 +213,7 @@ fun RemoteModeScreen(
                 onRelease = onArrowRelease,
             ) {
                 Text(
-                    text = stringResource(R.string.remote_ok),
+                    text = appStr(R.string.remote_ok),
                     color = OledColors.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -231,21 +230,21 @@ fun RemoteModeScreen(
         ) {
             RemoteLabeledCircle(
                 icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                label = stringResource(if (backSendsEscape) R.string.remote_esc else R.string.remote_back),
+                label = appStr(if (backSendsEscape) R.string.remote_esc else R.string.remote_back),
                 hapticsEnabled = hapticsEnabled,
                 onPress = onBackTap,
                 onRelease = {},
             )
             RemoteLabeledCircle(
                 icon = Icons.Outlined.Home,
-                label = stringResource(R.string.remote_home),
+                label = appStr(R.string.remote_home),
                 hapticsEnabled = hapticsEnabled,
                 onPress = { onConsumerTap(ConsumerUsage.AC_HOME) },
                 onRelease = {},
             )
             RemoteLabeledCircle(
                 icon = Icons.Outlined.Menu,
-                label = stringResource(R.string.remote_menu),
+                label = appStr(R.string.remote_menu),
                 hapticsEnabled = hapticsEnabled,
                 onPress = { onArrowPress(HidKeycodes.APPLICATION_MENU, "Menu") },
                 onRelease = onArrowRelease,

@@ -38,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -162,7 +161,7 @@ fun PresenterModeScreen(
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = stringResource(
+                                text = appStr(
                                     if (m == PresenterTimerMode.COUNTDOWN) R.string.presenter_countdown else R.string.presenter_stopwatch,
                                 ),
                                 color = if (selected) OledColors.White else OledColors.TextSecondary,
@@ -194,12 +193,12 @@ fun PresenterModeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Sensors,
-                        contentDescription = stringResource(R.string.presenter_ptr),
+                        contentDescription = appStr(R.string.presenter_ptr),
                         tint = if (airMouseEnabled) OledColors.StatusConnected else OledColors.White,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = stringResource(if (airMouseEnabled) R.string.presenter_ptr_on else R.string.presenter_ptr),
+                        text = appStr(if (airMouseEnabled) R.string.presenter_ptr_on else R.string.presenter_ptr),
                         color = OledColors.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -331,7 +330,7 @@ fun PresenterModeScreen(
                     modifier = Modifier.size(56.dp),
                 )
                 Text(
-                    text = stringResource(R.string.presenter_next),
+                    text = appStr(R.string.presenter_next),
                     color = OledColors.White,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -367,13 +366,13 @@ fun PresenterModeScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                    contentDescription = stringResource(R.string.presenter_prev),
+                    contentDescription = appStr(R.string.presenter_prev),
                     tint = OledColors.White,
                     modifier = Modifier.size(34.dp),
                 )
                 Column {
                     Text(
-                        text = stringResource(R.string.presenter_prev),
+                        text = appStr(R.string.presenter_prev),
                         color = OledColors.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -399,7 +398,7 @@ fun PresenterModeScreen(
         ) {
             PresenterUtilityButton(
                 icon = Icons.Outlined.PlayArrow,
-                label = stringResource(R.string.presenter_start),
+                label = appStr(R.string.presenter_start),
                 active = false,
                 onClick = {
                     haptic()
@@ -409,7 +408,7 @@ fun PresenterModeScreen(
             )
             PresenterUtilityButton(
                 icon = Icons.Outlined.Close,
-                label = stringResource(R.string.presenter_exit),
+                label = appStr(R.string.presenter_exit),
                 active = false,
                 onClick = {
                     haptic()
@@ -420,7 +419,7 @@ fun PresenterModeScreen(
             )
             PresenterUtilityButton(
                 icon = Icons.Outlined.DarkMode,
-                label = stringResource(R.string.presenter_black),
+                label = appStr(R.string.presenter_black),
                 active = blackScreenActive,
                 onClick = {
                     haptic()

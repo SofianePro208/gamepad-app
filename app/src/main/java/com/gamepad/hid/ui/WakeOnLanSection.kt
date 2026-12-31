@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,7 +61,7 @@ fun WakeOnLanCard(
     var portInput by remember { mutableStateOf(WakeOnLan.DEFAULT_PORT.toString()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val invalidMacText = stringResource(R.string.wol_invalid_mac)
+    val invalidMacText = appStr(R.string.wol_invalid_mac)
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = OledColors.White,
         unfocusedBorderColor = OledColors.Outline,
@@ -93,7 +92,7 @@ fun WakeOnLanCard(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = stringResource(R.string.wol_section_title),
+                text = appStr(R.string.wol_section_title),
                 color = OledColors.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -102,7 +101,7 @@ fun WakeOnLanCard(
         }
 
         Text(
-            text = stringResource(R.string.wol_subtitle),
+            text = appStr(R.string.wol_subtitle),
             color = OledColors.TextSecondary,
             fontSize = 10.sp,
         )
@@ -154,7 +153,7 @@ fun WakeOnLanCard(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.wol_wake_btn),
+                                text = appStr(R.string.wol_wake_btn),
                                 color = OledColors.Black,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -163,7 +162,7 @@ fun WakeOnLanCard(
                         Spacer(Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = stringResource(R.string.btn_delete),
+                            contentDescription = appStr(R.string.btn_delete),
                             tint = OledColors.StatusError,
                             modifier = Modifier
                                 .size(18.dp)
@@ -178,7 +177,7 @@ fun WakeOnLanCard(
         OutlinedTextField(
             value = nameInput,
             onValueChange = { nameInput = it.take(20) },
-            label = { Text(stringResource(R.string.wol_pc_name), fontSize = 10.sp) },
+            label = { Text(appStr(R.string.wol_pc_name), fontSize = 10.sp) },
             singleLine = true,
             colors = textFieldColors,
             modifier = Modifier.fillMaxWidth(),
@@ -190,7 +189,7 @@ fun WakeOnLanCard(
                 macInput = it.take(17)
                 errorMsg = null
             },
-            label = { Text(stringResource(R.string.wol_mac_label), fontSize = 10.sp) },
+            label = { Text(appStr(R.string.wol_mac_label), fontSize = 10.sp) },
             placeholder = { Text("AA:BB:CC:DD:EE:FF", fontSize = 11.sp, color = OledColors.TextSecondary) },
             singleLine = true,
             colors = textFieldColors,
@@ -204,7 +203,7 @@ fun WakeOnLanCard(
             OutlinedTextField(
                 value = ipInput,
                 onValueChange = { ipInput = it.take(40) },
-                label = { Text(stringResource(R.string.wol_broadcast_ip), fontSize = 10.sp) },
+                label = { Text(appStr(R.string.wol_broadcast_ip), fontSize = 10.sp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 colors = textFieldColors,
@@ -213,7 +212,7 @@ fun WakeOnLanCard(
             OutlinedTextField(
                 value = portInput,
                 onValueChange = { portInput = it.filter { c -> c.isDigit() }.take(5) },
-                label = { Text(stringResource(R.string.wol_port), fontSize = 10.sp) },
+                label = { Text(appStr(R.string.wol_port), fontSize = 10.sp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 colors = textFieldColors,
@@ -256,7 +255,7 @@ fun WakeOnLanCard(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = stringResource(R.string.wol_add_pc),
+                text = appStr(R.string.wol_add_pc),
                 color = OledColors.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,

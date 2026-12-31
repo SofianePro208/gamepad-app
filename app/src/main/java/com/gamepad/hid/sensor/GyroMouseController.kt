@@ -17,9 +17,16 @@ class GyroMouseController(
     context: Context,
     private val onDelta: (dx: Int, dy: Int) -> Unit,
 ) : SensorEventListener {
-    private val sensorManager =
+    private val sensorManager: SensorManager? = try {
         context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    private val gyroscope: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    } catch (_: Throwable) {
+        null
+    }
+    private val gyroscope: Sensor? = try {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    } catch (_: Throwable) {
+        null
+    }
 
     val isAvailable: Boolean get() = gyroscope != null
 
@@ -40,12 +47,19 @@ class GyroMouseController(
         lastTimestampNs = 0L
         accumX = 0f
         accumY = 0f
-        registered = sensorManager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME)
+        registered = try {
+            sensorManager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun stop() {
         if (!registered || sensorManager == null) return
-        sensorManager.unregisterListener(this)
+        try {
+            sensorManager.unregisterListener(this)
+        } catch (_: Throwable) {
+        }
         registered = false
         lastTimestampNs = 0L
         accumX = 0f

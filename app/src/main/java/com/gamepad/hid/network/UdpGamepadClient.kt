@@ -224,7 +224,7 @@ class UdpGamepadClient(
             )
             packet.setData(buffer, 0, buffer.size)
             socket.send(packet)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.w(TAG, "UDP stream error", e)
             _uiState.update {
                 it.copy(
@@ -236,8 +236,14 @@ class UdpGamepadClient(
             }
         } finally {
             running = false
-            socket?.close()
-            receiverThread?.join(200)
+            try {
+                socket?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                receiverThread?.join(200)
+            } catch (_: Throwable) {
+            }
             receiverThread = null
             workerThread = null
         }

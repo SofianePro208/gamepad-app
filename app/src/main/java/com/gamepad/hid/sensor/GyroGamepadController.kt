@@ -22,12 +22,22 @@ class GyroGamepadController(
     context: Context,
     private val onAxesUpdate: (mode: GyroStickMode, x: Float, y: Float) -> Unit,
 ) : SensorEventListener {
-    private val sensorManager =
+    private val sensorManager: SensorManager? = try {
         context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    private val gravitySensor: Sensor? =
+    } catch (_: Throwable) {
+        null
+    }
+    private val gravitySensor: Sensor? = try {
         sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-    private val gyroSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    } catch (_: Throwable) {
+        null
+    }
+    private val gyroSensor: Sensor? = try {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    } catch (_: Throwable) {
+        null
+    }
 
     val hasSteeringSensor: Boolean get() = gravitySensor != null
     val hasAimingSensor: Boolean get() = gyroSensor != null
@@ -75,15 +85,22 @@ class GyroGamepadController(
         filteredSteer = 0f
         filteredAimX = 0f
         filteredAimY = 0f
-        if (manager.registerListener(this, desired, SensorManager.SENSOR_DELAY_GAME)) {
-            registeredSensor = desired
+        try {
+            if (manager.registerListener(this, desired, SensorManager.SENSOR_DELAY_GAME)) {
+                registeredSensor = desired
+            }
+        } catch (_: Throwable) {
+            registeredSensor = null
         }
     }
 
     fun stop() {
         val manager = sensorManager
         if (manager != null && registeredSensor != null) {
-            manager.unregisterListener(this)
+            try {
+                manager.unregisterListener(this)
+            } catch (_: Throwable) {
+            }
             registeredSensor = null
         }
         filteredSteer = 0f

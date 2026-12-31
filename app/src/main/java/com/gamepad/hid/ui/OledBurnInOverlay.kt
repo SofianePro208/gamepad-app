@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.hid.R
@@ -92,7 +91,7 @@ fun OledBurnInOverlay(
                         .background(OledColors.White),
                 )
                 Text(
-                    text = stringResource(R.string.oled_tap_to_wake),
+                    text = appStr(R.string.oled_tap_to_wake),
                     color = OledColors.White,
                     fontSize = 11.sp,
                 )
