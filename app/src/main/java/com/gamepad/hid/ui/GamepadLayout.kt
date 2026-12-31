@@ -4,8 +4,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import com.gamepad.hid.hid.ControlId
 import com.gamepad.hid.hid.DpadDirection
 import com.gamepad.hid.hid.GamepadButton
+import com.gamepad.hid.hid.GamepadLayoutProfile
+import com.gamepad.hid.hid.GamepadPresets
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -53,9 +56,16 @@ data class StickTarget(
         hypot(point.x - center.x, point.y - center.y) <= outerRadius * hitScale
 }
 
+data class ControlVisualStyle(
+    val alpha: Float = 1f,
+    val visible: Boolean = true,
+    val scale: Float = 1f,
+)
+
 /**
- * Responsive landscape controller geometry computed strictly from available viewport bounds
- * so controls maintain crisp symmetry and generous touch clearance across 16:9 to 21:9 screens.
+ * Responsive landscape controller geometry computed from a [GamepadLayoutProfile] so presets,
+ * custom drag/pinch edits, opacity, visibility, and left-handed mirroring all work identically
+ * across 16:9 to 21:9 screens.
  */
 data class GamepadLayout(
     val width: Float,
@@ -66,45 +76,76 @@ data class GamepadLayout(
     val pillButtons: Map<GamepadButton, PillTarget>,
     val dpadButtons: Map<DpadDirection, CircleTarget>,
     val faceButtons: Map<GamepadButton, CircleTarget>,
+    val macroButtons: Map<ControlId, CircleTarget>,
     val dpadClusterCenter: Offset,
     val dpadClusterRadius: Float,
     val faceClusterCenter: Offset,
     val faceClusterRadius: Float,
     val leftStick: StickTarget,
     val rightStick: StickTarget,
+    val styles: Map<ControlId, ControlVisualStyle>,
+    val editBounds: Map<ControlId, CircleTarget>,
 ) {
+    fun isVisible(id: ControlId): Boolean = styles[id]?.visible ?: true
+    fun alphaOf(id: ControlId): Float = styles[id]?.alpha ?: 1f
+
     companion object {
-        fun compute(width: Float, height: Float): GamepadLayout {
+        fun controlIdFor(button: GamepadButton): ControlId? = when (button) {
+            GamepadButton.LT -> ControlId.LT
+            GamepadButton.LB -> ControlId.LB
+            GamepadButton.RB -> ControlId.RB
+            GamepadButton.RT -> ControlId.RT
+            GamepadButton.BACK -> ControlId.BACK
+            GamepadButton.HOME -> ControlId.HOME
+            GamepadButton.START -> ControlId.START
+            GamepadButton.L3 -> ControlId.L3
+            GamepadButton.R3 -> ControlId.R3
+            GamepadButton.A, GamepadButton.B, GamepadButton.X, GamepadButton.Y -> ControlId.FACE
+        }
+
+        fun compute(
+            width: Float,
+            height: Float,
+            profile: GamepadLayoutProfile = GamepadPresets.DEFAULT,
+            mirror: Boolean = false,
+        ): GamepadLayout {
+            val active = if (mirror) profile.mirrored() else profile
             val u = min(height, width * 0.52f)
             val stroke = (u * 0.0046f).coerceIn(1.5f, 4.5f)
 
-            // Top-left & top-right shoulder/trigger circles (LT, LB ... RB, RT)
-            val rShoulder = u * 0.075f
-            val yShoulder = height * 0.165f
-            val shoulderEdgeX = width * 0.105f
-            val shoulderSpacing = rShoulder * 2.48f
-            val ltTarget = CircleTarget(Offset(shoulderEdgeX, yShoulder), rShoulder)
-            val lbTarget = CircleTarget(Offset(shoulderEdgeX + shoulderSpacing, yShoulder), rShoulder)
-            val rtTarget = CircleTarget(Offset(width - shoulderEdgeX, yShoulder), rShoulder)
-            val rbTarget = CircleTarget(Offset(width - shoulderEdgeX - shoulderSpacing, yShoulder), rShoulder)
+            val styles = ControlId.entries.associateWith { id ->
+                val p = active.placementFor(id)
+                ControlVisualStyle(alpha = p.alpha, visible = p.visible, scale = p.scale)
+            }
 
-            // Top-center row: Select/Back pill, Home/Guide circle, Start pill
-            val yCenterRow = height * 0.140f
-            val rHome = u * 0.062f
-            val pillW = u * 0.150f
-            val pillH = u * 0.086f
-            val centerGap = u * 0.045f
-            val homeCenter = Offset(width * 0.5f, yCenterRow)
-            val backCenter = Offset(homeCenter.x - rHome - centerGap - pillW / 2f, yCenterRow)
-            val startCenter = Offset(homeCenter.x + rHome + centerGap + pillW / 2f, yCenterRow)
+            fun centerOf(id: ControlId): Offset {
+                val p = active.placementFor(id)
+                return Offset(p.xFrac * width, p.yFrac * height)
+            }
 
-            val homeTarget = CircleTarget(homeCenter, rHome)
-            val backTarget = PillTarget(backCenter, pillW, pillH)
-            val startTarget = PillTarget(startCenter, pillW, pillH)
+            fun scaleOf(id: ControlId): Float = active.placementFor(id).scale
 
-            // Mid-left 4-way D-Pad (4 separate circular buttons: ^, v, <, >)
-            val dpadCenter = Offset(width * 0.155f, height * 0.490f)
-            val rDpad = u * 0.068f
+            val ltTarget = CircleTarget(centerOf(ControlId.LT), u * 0.075f * scaleOf(ControlId.LT))
+            val lbTarget = CircleTarget(centerOf(ControlId.LB), u * 0.075f * scaleOf(ControlId.LB))
+            val rbTarget = CircleTarget(centerOf(ControlId.RB), u * 0.075f * scaleOf(ControlId.RB))
+            val rtTarget = CircleTarget(centerOf(ControlId.RT), u * 0.075f * scaleOf(ControlId.RT))
+
+            val homeTarget = CircleTarget(centerOf(ControlId.HOME), u * 0.062f * scaleOf(ControlId.HOME))
+            val backScale = scaleOf(ControlId.BACK)
+            val backTarget = PillTarget(
+                center = centerOf(ControlId.BACK),
+                width = u * 0.150f * backScale,
+                height = u * 0.086f * backScale,
+            )
+            val startScale = scaleOf(ControlId.START)
+            val startTarget = PillTarget(
+                center = centerOf(ControlId.START),
+                width = u * 0.150f * startScale,
+                height = u * 0.086f * startScale,
+            )
+
+            val dpadCenter = centerOf(ControlId.DPAD)
+            val rDpad = u * 0.068f * scaleOf(ControlId.DPAD)
             val dpadSpread = rDpad * 2.15f
             val dpadMap = mapOf(
                 DpadDirection.UP to CircleTarget(Offset(dpadCenter.x, dpadCenter.y - dpadSpread), rDpad),
@@ -113,9 +154,8 @@ data class GamepadLayout(
                 DpadDirection.RIGHT to CircleTarget(Offset(dpadCenter.x + dpadSpread, dpadCenter.y), rDpad),
             )
 
-            // Mid-right Xbox diamond face buttons (Y top, X left, B right, A bottom)
-            val faceCenter = Offset(width * 0.845f, height * 0.490f)
-            val rFace = u * 0.070f
+            val faceCenter = centerOf(ControlId.FACE)
+            val rFace = u * 0.070f * scaleOf(ControlId.FACE)
             val faceSpread = rFace * 2.12f
             val faceMap = mapOf(
                 GamepadButton.Y to CircleTarget(Offset(faceCenter.x, faceCenter.y - faceSpread), rFace),
@@ -124,31 +164,47 @@ data class GamepadLayout(
                 GamepadButton.A to CircleTarget(Offset(faceCenter.x, faceCenter.y + faceSpread), rFace),
             )
 
-            // Bottom-left: L3 far left + large Left Analog Stick
-            // Bottom-right: large Right Analog Stick + R3 far right
-            val rThumbBtn = u * 0.065f
-            val yThumbBtn = height * 0.825f
-            val thumbBtnEdgeX = width * 0.088f
-            val l3Target = CircleTarget(Offset(thumbBtnEdgeX, yThumbBtn), rThumbBtn)
-            val r3Target = CircleTarget(Offset(width - thumbBtnEdgeX, yThumbBtn), rThumbBtn)
+            val l3Target = CircleTarget(centerOf(ControlId.L3), u * 0.065f * scaleOf(ControlId.L3))
+            val r3Target = CircleTarget(centerOf(ControlId.R3), u * 0.065f * scaleOf(ControlId.R3))
 
-            val stickOuterR = u * 0.178f
-            val stickCapR = stickOuterR * 0.56f
-            val stickMaxTravel = stickOuterR * 0.52f
-            val stickOffsetX = width * 0.308f
-            val stickY = height * 0.750f
-
+            val lStickR = u * 0.178f * scaleOf(ControlId.LEFT_STICK)
             val leftStick = StickTarget(
-                center = Offset(stickOffsetX, stickY),
-                outerRadius = stickOuterR,
-                capRadius = stickCapR,
-                maxTravel = stickMaxTravel,
+                center = centerOf(ControlId.LEFT_STICK),
+                outerRadius = lStickR,
+                capRadius = lStickR * 0.56f,
+                maxTravel = lStickR * 0.52f,
             )
+
+            val rStickR = u * 0.178f * scaleOf(ControlId.RIGHT_STICK)
             val rightStick = StickTarget(
-                center = Offset(width - stickOffsetX, stickY),
-                outerRadius = stickOuterR,
-                capRadius = stickCapR,
-                maxTravel = stickMaxTravel,
+                center = centerOf(ControlId.RIGHT_STICK),
+                outerRadius = rStickR,
+                capRadius = rStickR * 0.56f,
+                maxTravel = rStickR * 0.52f,
+            )
+
+            val m1Target = CircleTarget(centerOf(ControlId.MACRO_1), u * 0.064f * scaleOf(ControlId.MACRO_1))
+            val m2Target = CircleTarget(centerOf(ControlId.MACRO_2), u * 0.064f * scaleOf(ControlId.MACRO_2))
+
+            val dpadRadius = dpadSpread + rDpad * 1.25f
+            val faceRadius = faceSpread + rFace * 1.25f
+
+            val editBounds = mapOf(
+                ControlId.LT to ltTarget,
+                ControlId.LB to lbTarget,
+                ControlId.RB to rbTarget,
+                ControlId.RT to rtTarget,
+                ControlId.BACK to CircleTarget(backTarget.center, backTarget.width * 0.56f),
+                ControlId.HOME to homeTarget,
+                ControlId.START to CircleTarget(startTarget.center, startTarget.width * 0.56f),
+                ControlId.DPAD to CircleTarget(dpadCenter, dpadRadius * 0.92f),
+                ControlId.FACE to CircleTarget(faceCenter, faceRadius * 0.92f),
+                ControlId.L3 to l3Target,
+                ControlId.R3 to r3Target,
+                ControlId.LEFT_STICK to CircleTarget(leftStick.center, leftStick.outerRadius),
+                ControlId.RIGHT_STICK to CircleTarget(rightStick.center, rightStick.outerRadius),
+                ControlId.MACRO_1 to m1Target,
+                ControlId.MACRO_2 to m2Target,
             )
 
             return GamepadLayout(
@@ -171,12 +227,18 @@ data class GamepadLayout(
                 ),
                 dpadButtons = dpadMap,
                 faceButtons = faceMap,
+                macroButtons = mapOf(
+                    ControlId.MACRO_1 to m1Target,
+                    ControlId.MACRO_2 to m2Target,
+                ),
                 dpadClusterCenter = dpadCenter,
-                dpadClusterRadius = dpadSpread + rDpad * 1.25f,
+                dpadClusterRadius = dpadRadius,
                 faceClusterCenter = faceCenter,
-                faceClusterRadius = faceSpread + rFace * 1.25f,
+                faceClusterRadius = faceRadius,
                 leftStick = leftStick,
                 rightStick = rightStick,
+                styles = styles,
+                editBounds = editBounds,
             )
         }
     }

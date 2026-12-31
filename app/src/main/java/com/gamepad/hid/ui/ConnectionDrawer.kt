@@ -67,6 +67,11 @@ import com.gamepad.hid.bluetooth.BluetoothDeviceInfo
 import com.gamepad.hid.bluetooth.BluetoothUiState
 import com.gamepad.hid.bluetooth.HidConnectionState
 import com.gamepad.hid.hid.ButtonMappingProfile
+import com.gamepad.hid.hid.GamepadButton
+import com.gamepad.hid.hid.GamepadLayoutProfile
+import com.gamepad.hid.hid.GamepadMacro
+import com.gamepad.hid.hid.GyroStickMode
+import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.network.UdpUiState
 import com.gamepad.hid.ui.theme.OledColors
 import kotlin.math.roundToInt
@@ -77,6 +82,10 @@ fun ConnectionDrawerOverlay(
     settings: GamepadSettings,
     btState: BluetoothUiState,
     udpState: UdpUiState,
+    layoutProfile: GamepadLayoutProfile,
+    customProfiles: List<GamepadLayoutProfile>,
+    macro1: GamepadMacro,
+    macro2: GamepadMacro,
     onDismiss: () -> Unit,
     onRequestPermissions: () -> Unit,
     onEnableBluetooth: () -> Unit,
@@ -94,6 +103,25 @@ fun ConnectionDrawerOverlay(
     onDeadzoneChange: (Float) -> Unit,
     onRemoteBackAsEscapeChange: (Boolean) -> Unit,
     onMouseSensitivityChange: (Float) -> Unit,
+    onOpenLayoutEditor: () -> Unit,
+    onSelectLayoutProfile: (GamepadLayoutProfile) -> Unit,
+    onSaveCustomProfile: (String) -> Unit,
+    onDeleteCustomProfile: (String) -> Unit,
+    onMirrorLayoutChange: (Boolean) -> Unit,
+    onVolumeKeyMappingChange: (VolumeKeyMapping) -> Unit,
+    onFloatingSticksChange: (Boolean) -> Unit,
+    onSensitivityCurveChange: (Float) -> Unit,
+    onGyroStickModeChange: (GyroStickMode) -> Unit,
+    onGyroSensitivityChange: (Float) -> Unit,
+    onGyroOnlyWhileLtChange: (Boolean) -> Unit,
+    onTriggerHoldChange: (Boolean) -> Unit,
+    onTurboEnabledChange: (Boolean) -> Unit,
+    onTurboRateChange: (Int) -> Unit,
+    onToggleTurboButton: (GamepadButton) -> Unit,
+    onToggleMacroVisibility: (Int) -> Unit,
+    onRecordMacro: (Int) -> Unit,
+    onClearMacro: (Int) -> Unit,
+    onRumbleEnabledChange: (Boolean) -> Unit,
     onUdpHostChange: (String) -> Unit,
     onUdpPortChange: (String) -> Unit,
     onToggleUdpStreaming: () -> Unit,
@@ -182,6 +210,33 @@ fun ConnectionDrawerOverlay(
                             onToggleStreaming = onToggleUdpStreaming,
                         )
                     }
+
+                    GamepadProSettingsCard(
+                        settings = settings,
+                        layoutProfile = layoutProfile,
+                        customProfiles = customProfiles,
+                        macro1 = macro1,
+                        macro2 = macro2,
+                        onOpenLayoutEditor = onOpenLayoutEditor,
+                        onSelectLayoutProfile = onSelectLayoutProfile,
+                        onSaveCustomProfile = onSaveCustomProfile,
+                        onDeleteCustomProfile = onDeleteCustomProfile,
+                        onMirrorLayoutChange = onMirrorLayoutChange,
+                        onVolumeKeyMappingChange = onVolumeKeyMappingChange,
+                        onFloatingSticksChange = onFloatingSticksChange,
+                        onSensitivityCurveChange = onSensitivityCurveChange,
+                        onGyroStickModeChange = onGyroStickModeChange,
+                        onGyroSensitivityChange = onGyroSensitivityChange,
+                        onGyroOnlyWhileLtChange = onGyroOnlyWhileLtChange,
+                        onTriggerHoldChange = onTriggerHoldChange,
+                        onTurboEnabledChange = onTurboEnabledChange,
+                        onTurboRateChange = onTurboRateChange,
+                        onToggleTurboButton = onToggleTurboButton,
+                        onToggleMacroVisibility = onToggleMacroVisibility,
+                        onRecordMacro = onRecordMacro,
+                        onClearMacro = onClearMacro,
+                        onRumbleEnabledChange = onRumbleEnabledChange,
+                    )
 
                     ControllerOptionsSection(
                         settings = settings,
@@ -759,7 +814,7 @@ private fun ControllerOptionsSection(
             Slider(
                 value = settings.deadzone,
                 onValueChange = onDeadzoneChange,
-                valueRange = 0f..0.25f,
+                valueRange = 0f..0.35f,
                 colors = SliderDefaults.colors(
                     thumbColor = OledColors.White,
                     activeTrackColor = OledColors.White,

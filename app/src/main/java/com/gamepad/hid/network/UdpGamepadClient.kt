@@ -4,6 +4,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.gamepad.hid.hid.GamepadState
 import com.gamepad.hid.hid.HidReportDescriptor
+import com.gamepad.hid.hid.RumbleEvent
+import com.gamepad.hid.hid.RumbleProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,14 +23,16 @@ data class UdpUiState(
     val statusMessage: String = "Stopped",
     val packetsSent: Long = 0L,
     val sendRateHz: Int = 0,
+    val rumblePacketsReceived: Long = 0L,
 )
 
 /**
- * Lightweight Wi-Fi UDP client streaming 14-byte gamepad state frames to `/pc-server/gamepad_server.py`.
- * Sends immediately on button/D-pad edges, paces continuous analog motion up to ~125 Hz,
- * and emits a 200 ms keepalive frame so the PC server's watchdog never resets held inputs.
+ * Lightweight Wi-Fi UDP client streaming 14-byte gamepad frames to `/pc-server/gamepad_server.py`
+ * and listening on the same socket for 5-byte XInput rumble feedback packets (`"RB\x01<L><S>"`).
  */
-class UdpGamepadClient {
+class UdpGamepadClient(
+    private val onRumble: (RumbleEvent) -> Unit = {},
+) {
     private val _uiState = MutableStateFlow(UdpUiState())
     val uiState: StateFlow<UdpUiState> = _uiState.asStateFlow()
 
@@ -38,6 +42,7 @@ class UdpGamepadClient {
     @Volatile
     private var running = false
     private var workerThread: Thread? = null
+    private var receiverThread: Thread? = null
 
     @Volatile
     private var targetHost: String = "192.168.1.100"
@@ -48,17 +53,21 @@ class UdpGamepadClient {
     @Volatile
     private var deadzone: Float = 0.08f
 
+    @Volatile
+    private var sensitivityCurve: Float = 1.0f
+
     private var pendingState: GamepadState = GamepadState.NEUTRAL
     private var pendingVersion: Long = 0L
     private var sentVersion: Long = 0L
     private var lastSentState: GamepadState = GamepadState.NEUTRAL
     private var lastSentTimeNs: Long = 0L
 
-    fun start(host: String, port: Int, deadzone: Float) {
+    fun start(host: String, port: Int, deadzone: Float, sensitivityCurve: Float = 1.0f) {
         stop()
         targetHost = host.trim()
         targetPort = port.coerceIn(1, 65535)
         this.deadzone = deadzone
+        this.sensitivityCurve = sensitivityCurve
 
         if (targetHost.isEmpty()) {
             _uiState.value = UdpUiState(statusMessage = "Enter PC IP address")
@@ -78,13 +87,15 @@ class UdpGamepadClient {
     }
 
     fun stop() {
-        if (!running && workerThread == null) return
+        if (!running && workerThread == null && receiverThread == null) return
         running = false
         lock.withLock {
             condition.signalAll()
         }
-        workerThread?.join(300)
+        workerThread?.join(350)
+        receiverThread?.join(350)
         workerThread = null
+        receiverThread = null
         _uiState.update {
             it.copy(
                 isStreaming = false,
@@ -95,8 +106,9 @@ class UdpGamepadClient {
         }
     }
 
-    fun updateDeadzone(deadzone: Float) {
+    fun updateTuning(deadzone: Float, sensitivityCurve: Float) {
         this.deadzone = deadzone
+        this.sensitivityCurve = sensitivityCurve
     }
 
     fun updateState(state: GamepadState) {
@@ -116,17 +128,23 @@ class UdpGamepadClient {
                 soTimeout = 350
             }
 
-            // Send optional lightweight PING/PONG probe so UI can show reachability feedback.
+            // Probe server reachability before starting async rumble listener on same socket.
             val pingOk = probeServer(socket, address, targetPort)
             _uiState.update {
                 it.copy(
                     isReachable = pingOk,
                     statusMessage = if (pingOk) {
-                        "Connected (XInput UDP) to $targetHost:$targetPort"
+                        "Connected (XInput + Rumble) to $targetHost:$targetPort"
                     } else {
                         "Streaming to $targetHost:$targetPort (no PONG yet)"
                     },
                 )
+            }
+
+            val rxSocket = socket
+            receiverThread = Thread({ runRumbleReceiver(rxSocket) }, "UdpRumbleRx").apply {
+                isDaemon = true
+                start()
             }
 
             val buffer = ByteArray(HidReportDescriptor.UDP_PACKET_SIZE_BYTES)
@@ -142,7 +160,6 @@ class UdpGamepadClient {
 
                 lock.withLock {
                     if (pendingVersion == sentVersion) {
-                        // Wake up every 200ms for keepalive heartbeat.
                         condition.awaitNanos(KEEPALIVE_INTERVAL_NS)
                     }
                     if (!running) return
@@ -168,6 +185,7 @@ class UdpGamepadClient {
                     state = stateToSend,
                     sequence = sequence,
                     deadzone = deadzone,
+                    sensitivityCurve = sensitivityCurve,
                     out = buffer,
                 )
                 sequence = (sequence + 1) and 0xFFFF
@@ -197,11 +215,11 @@ class UdpGamepadClient {
                 }
             }
 
-            // Send neutral state on clean stop so PC controller releases all inputs.
             HidReportDescriptor.encodeUdpPacket(
                 state = GamepadState.NEUTRAL,
                 sequence = sequence,
                 deadzone = deadzone,
+                sensitivityCurve = sensitivityCurve,
                 out = buffer,
             )
             packet.setData(buffer, 0, buffer.size)
@@ -219,7 +237,33 @@ class UdpGamepadClient {
         } finally {
             running = false
             socket?.close()
+            receiverThread?.join(200)
+            receiverThread = null
             workerThread = null
+        }
+    }
+
+    private fun runRumbleReceiver(socket: DatagramSocket) {
+        val buf = ByteArray(32)
+        val packet = DatagramPacket(buf, buf.size)
+        var rxCount = 0L
+        while (running && !socket.isClosed) {
+            try {
+                socket.receive(packet)
+                if (packet.length == 4 &&
+                    String(packet.data, 0, 4, Charsets.US_ASCII) == "PONG"
+                ) {
+                    _uiState.update { it.copy(isReachable = true) }
+                    continue
+                }
+                val rumble = RumbleProtocol.decode(packet.data, packet.length) ?: continue
+                rxCount++
+                onRumble(rumble)
+                _uiState.update { it.copy(rumblePacketsReceived = rxCount) }
+            } catch (_: SocketTimeoutException) {
+            } catch (_: Exception) {
+                if (running) break
+            }
         }
     }
 

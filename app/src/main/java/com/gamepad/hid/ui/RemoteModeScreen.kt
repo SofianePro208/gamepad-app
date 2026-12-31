@@ -23,7 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.VolumeDown
 import androidx.compose.material.icons.automirrored.outlined.VolumeMute
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -33,8 +35,6 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material.icons.outlined.VolumeDown
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -266,7 +266,7 @@ fun RemoteModeScreen(
                     onRelease = onConsumerRelease,
                     modifier = Modifier.weight(1f).height(54.dp),
                 ) {
-                    Icon(Icons.Outlined.VolumeDown, "Volume Down", tint = OledColors.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.AutoMirrored.Outlined.VolumeDown, "Volume Down", tint = OledColors.White, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("−", color = OledColors.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
@@ -284,7 +284,7 @@ fun RemoteModeScreen(
                 ) {
                     Text("+", color = OledColors.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Outlined.VolumeUp, "Volume Up", tint = OledColors.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.AutoMirrored.Outlined.VolumeUp, "Volume Up", tint = OledColors.White, modifier = Modifier.size(22.dp))
                 }
             }
 

@@ -1,6 +1,7 @@
 package com.gamepad.hid.hid
 
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -42,17 +43,27 @@ data class GamepadState(
         val NEUTRAL = GamepadState()
 
         /**
-         * Applies a scaled radial deadzone so values past [deadzone] ramp smoothly from 0..1.
+         * Applies a scaled radial deadzone (0..35%) and optional exponential sensitivity curve.
+         * - `sensitivityCurve == 1.0f`: linear response
+         * - `sensitivityCurve < 1.0f`: faster initial response (racing / arcade)
+         * - `sensitivityCurve > 1.0f`: finer micro-control near center (aiming / precision)
          */
-        fun applyRadialDeadzone(rawX: Float, rawY: Float, deadzone: Float): Pair<Float, Float> {
-            val dz = deadzone.coerceIn(0f, 0.5f)
+        fun applyRadialDeadzone(
+            rawX: Float,
+            rawY: Float,
+            deadzone: Float,
+            sensitivityCurve: Float = 1.0f,
+        ): Pair<Float, Float> {
+            val dz = deadzone.coerceIn(0f, 0.35f)
+            val curve = sensitivityCurve.coerceIn(0.5f, 2.5f)
             val mag = hypot(rawX, rawY)
             if (mag <= dz || mag == 0f) return 0f to 0f
             val clampedMag = mag.coerceAtMost(1f)
-            val scaledMag = ((clampedMag - dz) / (1f - dz)).coerceIn(0f, 1f)
+            val linearMag = ((clampedMag - dz) / (1f - dz)).coerceIn(0f, 1f)
+            val curvedMag = linearMag.pow(curve).coerceIn(0f, 1f)
             val nx = rawX / mag
             val ny = rawY / mag
-            return (nx * scaledMag) to (ny * scaledMag)
+            return (nx * curvedMag) to (ny * curvedMag)
         }
 
         fun axisToSignedByte(value: Float): Byte =

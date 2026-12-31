@@ -3,8 +3,11 @@ package com.gamepad.hid
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,9 +16,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,9 +66,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gamepad.hid.bluetooth.BluetoothPermissions
 import com.gamepad.hid.bluetooth.HidConnectionState
+import com.gamepad.hid.hid.ControlId
+import com.gamepad.hid.hid.GamepadButton
+import com.gamepad.hid.hid.VolumeKeyMapping
 import com.gamepad.hid.ui.ConnectionDrawerOverlay
 import com.gamepad.hid.ui.GamepadSurface
 import com.gamepad.hid.ui.KeyboardModeScreen
+import com.gamepad.hid.ui.LayoutEditorToolbar
 import com.gamepad.hid.ui.MouseModeScreen
 import com.gamepad.hid.ui.RemoteModeScreen
 import com.gamepad.hid.ui.theme.GamepadTheme
@@ -74,18 +81,22 @@ import com.gamepad.hid.ui.theme.OledColors
 class MainActivity : ComponentActivity() {
     private val viewModel: GamepadViewModel by viewModels()
 
+    @Volatile
+    private var interceptVolumeKeys: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        // Keep OLED display awake continuously during use.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         configureDisplayCutoutAndSystemBars()
+        updateDisplayRotation()
 
         setContent {
             GamepadTheme {
                 GamepadApp(
                     viewModel = viewModel,
+                    onInterceptVolumeKeysChanged = { interceptVolumeKeys = it },
                     onApplyOrientation = { orientation ->
                         if (requestedOrientation != orientation) {
                             requestedOrientation = orientation
@@ -101,21 +112,77 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
+        updateDisplayRotation()
         viewModel.onForegroundChanged(true)
         viewModel.refreshBluetooth()
     }
 
     override fun onPause() {
-        // Release all active inputs and stop gyroscope when leaving the foreground.
         viewModel.onForegroundChanged(false)
         super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateDisplayRotation()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+            updateDisplayRotation()
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val mappedButton = mapVolumeKey(keyCode)
+        if (mappedButton != null) {
+            if (event == null || event.repeatCount == 0) {
+                viewModel.setVolumeKeyButton(mappedButton, pressed = true)
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        val mappedButton = mapVolumeKey(keyCode)
+        if (mappedButton != null) {
+            viewModel.setVolumeKeyButton(mappedButton, pressed = false)
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun mapVolumeKey(keyCode: Int): GamepadButton? {
+        if (!interceptVolumeKeys) return null
+        val settings = viewModel.settings.value
+        if (settings.controllerMode != ControllerMode.GAMEPAD) return null
+        return when (settings.volumeKeyMapping) {
+            VolumeKeyMapping.OFF -> null
+            VolumeKeyMapping.BUMPERS -> when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> GamepadButton.LB
+                KeyEvent.KEYCODE_VOLUME_UP -> GamepadButton.RB
+                else -> null
+            }
+
+            VolumeKeyMapping.TRIGGERS -> when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> GamepadButton.LT
+                KeyEvent.KEYCODE_VOLUME_UP -> GamepadButton.RT
+                else -> null
+            }
+        }
+    }
+
+    private fun updateDisplayRotation() {
+        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_90
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.rotation
+        }
+        viewModel.setDisplayRotation(rotation)
     }
 
     private fun configureDisplayCutoutAndSystemBars() {
@@ -159,6 +226,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GamepadApp(
     viewModel: GamepadViewModel,
+    onInterceptVolumeKeysChanged: (Boolean) -> Unit,
     onApplyOrientation: (Int) -> Unit,
     onRequestEnableBluetooth: () -> Unit,
     onRequestDiscoverable: () -> Unit,
@@ -166,15 +234,32 @@ private fun GamepadApp(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val btState by viewModel.bluetoothState.collectAsStateWithLifecycle()
     val udpState by viewModel.udpState.collectAsStateWithLifecycle()
+    val layoutProfile by viewModel.layoutProfile.collectAsStateWithLifecycle()
+    val customProfiles by viewModel.customProfiles.collectAsStateWithLifecycle()
+    val macro1 by viewModel.macro1.collectAsStateWithLifecycle()
+    val macro2 by viewModel.macro2.collectAsStateWithLifecycle()
+    val recordingMacroSlot by viewModel.recordingMacroSlot.collectAsStateWithLifecycle()
+    val ltLocked by viewModel.ltLocked.collectAsStateWithLifecycle()
+    val rtLocked by viewModel.rtLocked.collectAsStateWithLifecycle()
     val airMouseEnabled by viewModel.airMouseEnabled.collectAsStateWithLifecycle()
     val lastKeyboardFeedback by viewModel.lastKeyboardFeedback.collectAsStateWithLifecycle()
     val keyboardFocusToken by viewModel.keyboardFocusRequest.collectAsStateWithLifecycle()
 
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var editingLayout by rememberSaveable { mutableStateOf(false) }
+    var selectedControl by rememberSaveable { mutableStateOf<ControlId?>(null) }
     var gamepadModeStripExpanded by rememberSaveable { mutableStateOf(false) }
 
-    // Smart orientation: Landscape for Gamepad, Portrait for Remote / Mouse / Keyboard
-    // (or explicit user override from Settings).
+    // Only intercept physical volume buttons during active Gamepad play.
+    LaunchedEffect(settings.controllerMode, settings.volumeKeyMapping, drawerOpen, editingLayout) {
+        onInterceptVolumeKeysChanged(
+            settings.controllerMode == ControllerMode.GAMEPAD &&
+                settings.volumeKeyMapping != VolumeKeyMapping.OFF &&
+                !drawerOpen &&
+                !editingLayout,
+        )
+    }
+
     LaunchedEffect(settings.controllerMode, settings.orientationMode) {
         val desired = when (settings.orientationMode) {
             OrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -218,6 +303,8 @@ private fun GamepadApp(
 
     fun switchMode(mode: ControllerMode) {
         gamepadModeStripExpanded = false
+        editingLayout = false
+        selectedControl = null
         viewModel.setControllerMode(mode)
     }
 
@@ -227,12 +314,23 @@ private fun GamepadApp(
             .background(OledColors.Black),
     ) {
         if (settings.controllerMode == ControllerMode.GAMEPAD) {
-            // Exact original fullscreen Landscape OLED multi-touch Gamepad surface
             GamepadSurface(
                 stateProvider = { viewModel.gamepadState },
                 onStateChanged = viewModel::onGamepadStateChanged,
+                layoutProfile = layoutProfile,
+                mirrorLayout = settings.mirrorLayout,
+                floatingSticks = settings.floatingSticks,
+                triggerHoldEnabled = settings.triggerHoldEnabled,
+                ltLocked = ltLocked,
+                rtLocked = rtLocked,
+                onToggleTriggerLock = viewModel::toggleTriggerLock,
+                onMacroTrigger = viewModel::playMacro,
+                isEditingLayout = editingLayout,
+                selectedControl = selectedControl,
+                onSelectControl = { selectedControl = it },
+                onUpdateControlPlacement = viewModel::updateControlPlacement,
                 hapticsEnabled = settings.hapticsEnabled,
-                touchEnabled = !drawerOpen,
+                touchEnabled = !drawerOpen && !editingLayout,
                 showLiveDebug = settings.showLiveDebug,
                 debugHex = btState.lastReportHex,
                 modifier = Modifier
@@ -240,8 +338,61 @@ private fun GamepadApp(
                     .windowInsetsPadding(WindowInsets.displayCutout),
             )
 
+            // Interactive Edit Layout floating toolbar
+            if (editingLayout) {
+                LayoutEditorToolbar(
+                    profile = layoutProfile,
+                    selectedControl = selectedControl,
+                    mirrorLayout = settings.mirrorLayout,
+                    onSelectPreset = viewModel::selectLayoutProfile,
+                    onToggleMirror = { viewModel.setMirrorLayout(!settings.mirrorLayout) },
+                    onUpdatePlacement = viewModel::updateControlPlacement,
+                    onSaveCustomProfile = {
+                        viewModel.saveCurrentLayoutAsCustom("Custom ${customProfiles.size + 1}")
+                    },
+                    onResetDefault = viewModel::resetLayoutToDefault,
+                    onDone = {
+                        editingLayout = false
+                        selectedControl = null
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.displayCutout),
+                )
+            }
+
+            // Floating Macro Recorder badge
+            if (recordingMacroSlot != null && !editingLayout && !drawerOpen) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(OledColors.Surface)
+                        .border(1.5.dp, OledColors.StatusError, RoundedCornerShape(16.dp))
+                        .clickable { viewModel.stopRecordingMacro(save = true) }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(OledColors.StatusError),
+                    )
+                    Text(
+                        text = "REC M$recordingMacroSlot • TAP TO STOP",
+                        color = OledColors.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
             // Compact unobtrusive top-right mode-switcher + status/settings pill in Gamepad mode
-            if (!drawerOpen) {
+            if (!drawerOpen && !editingLayout) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -410,6 +561,10 @@ private fun GamepadApp(
             settings = settings,
             btState = btState,
             udpState = udpState,
+            layoutProfile = layoutProfile,
+            customProfiles = customProfiles,
+            macro1 = macro1,
+            macro2 = macro2,
             onDismiss = { drawerOpen = false },
             onRequestPermissions = {
                 val perms = BluetoothPermissions.requiredRuntimePermissions()
@@ -444,6 +599,42 @@ private fun GamepadApp(
             onDeadzoneChange = viewModel::setDeadzone,
             onRemoteBackAsEscapeChange = viewModel::setRemoteBackAsEscape,
             onMouseSensitivityChange = viewModel::setMouseSensitivity,
+            onOpenLayoutEditor = {
+                drawerOpen = false
+                if (settings.controllerMode != ControllerMode.GAMEPAD) {
+                    viewModel.setControllerMode(ControllerMode.GAMEPAD)
+                }
+                viewModel.resetAllInputs()
+                editingLayout = true
+            },
+            onSelectLayoutProfile = viewModel::selectLayoutProfile,
+            onSaveCustomProfile = viewModel::saveCurrentLayoutAsCustom,
+            onDeleteCustomProfile = viewModel::deleteCustomProfile,
+            onMirrorLayoutChange = viewModel::setMirrorLayout,
+            onVolumeKeyMappingChange = viewModel::setVolumeKeyMapping,
+            onFloatingSticksChange = viewModel::setFloatingSticks,
+            onSensitivityCurveChange = viewModel::setSensitivityCurve,
+            onGyroStickModeChange = viewModel::setGyroStickMode,
+            onGyroSensitivityChange = viewModel::setGyroSensitivity,
+            onGyroOnlyWhileLtChange = viewModel::setGyroOnlyWhileLtHeld,
+            onTriggerHoldChange = viewModel::setTriggerHoldEnabled,
+            onTurboEnabledChange = viewModel::setTurboEnabled,
+            onTurboRateChange = viewModel::setTurboRateHz,
+            onToggleTurboButton = viewModel::toggleTurboButton,
+            onToggleMacroVisibility = { slot ->
+                val cid = if (slot == 1) ControlId.MACRO_1 else ControlId.MACRO_2
+                val p = layoutProfile.placementFor(cid)
+                viewModel.updateControlPlacement(cid, p.copy(visible = !p.visible))
+            },
+            onRecordMacro = { slot ->
+                drawerOpen = false
+                if (settings.controllerMode != ControllerMode.GAMEPAD) {
+                    viewModel.setControllerMode(ControllerMode.GAMEPAD)
+                }
+                viewModel.startRecordingMacro(slot)
+            },
+            onClearMacro = viewModel::clearMacro,
+            onRumbleEnabledChange = viewModel::setRumbleEnabled,
             onUdpHostChange = viewModel::setUdpHost,
             onUdpPortChange = viewModel::setUdpPort,
             onToggleUdpStreaming = viewModel::toggleUdpStreaming,

@@ -137,6 +137,9 @@ class BluetoothHidEngine(context: Context) {
     private var deadzone: Float = 0.08f
 
     @Volatile
+    private var sensitivityCurve: Float = 1.0f
+
+    @Volatile
     private var transportEnabled: Boolean = true
 
     private val senderLock = ReentrantLock()
@@ -300,6 +303,7 @@ class BluetoothHidEngine(context: Context) {
                                 mappingProfile = mappingProfile,
                                 analogTriggersEnabled = analogTriggersEnabled,
                                 deadzone = deadzone,
+                                sensitivityCurve = sensitivityCurve,
                             )
 
                         HidReportDescriptor.REPORT_ID_MOUSE ->
@@ -568,14 +572,17 @@ class BluetoothHidEngine(context: Context) {
         mappingProfile: ButtonMappingProfile,
         analogTriggersEnabled: Boolean,
         deadzone: Float,
+        sensitivityCurve: Float = 1.0f,
         transportEnabled: Boolean,
     ) {
         val changed = this.mappingProfile != mappingProfile ||
             this.analogTriggersEnabled != analogTriggersEnabled ||
-            this.deadzone != deadzone
+            this.deadzone != deadzone ||
+            this.sensitivityCurve != sensitivityCurve
         this.mappingProfile = mappingProfile
         this.analogTriggersEnabled = analogTriggersEnabled
         this.deadzone = deadzone
+        this.sensitivityCurve = sensitivityCurve
         this.transportEnabled = transportEnabled
         if (changed) {
             requestImmediateGamepadSend()
@@ -1130,6 +1137,7 @@ class BluetoothHidEngine(context: Context) {
                                 mappingProfile = mappingProfile,
                                 analogTriggersEnabled = analogTriggersEnabled,
                                 deadzone = deadzone,
+                                sensitivityCurve = sensitivityCurve,
                                 out = gamepadBuffer,
                             )
                             sentGamepadVersion = pendingGamepadVersion

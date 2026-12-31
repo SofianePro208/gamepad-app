@@ -205,6 +205,7 @@ object HidReportDescriptor {
         mappingProfile: ButtonMappingProfile = ButtonMappingProfile.ANDROID_LINUX_STANDARD,
         analogTriggersEnabled: Boolean = true,
         deadzone: Float = 0.08f,
+        sensitivityCurve: Float = 1.0f,
         out: ByteArray = ByteArray(GAMEPAD_REPORT_SIZE),
     ): ByteArray {
         require(out.size >= GAMEPAD_REPORT_SIZE) {
@@ -212,8 +213,8 @@ object HidReportDescriptor {
         }
 
         val wireButtons = mappingProfile.encodeButtonsMask(state.buttonsMask)
-        val (lx, ly) = GamepadState.applyRadialDeadzone(state.leftX, state.leftY, deadzone)
-        val (rx, ry) = GamepadState.applyRadialDeadzone(state.rightX, state.rightY, deadzone)
+        val (lx, ly) = GamepadState.applyRadialDeadzone(state.leftX, state.leftY, deadzone, sensitivityCurve)
+        val (rx, ry) = GamepadState.applyRadialDeadzone(state.rightX, state.rightY, deadzone, sensitivityCurve)
 
         val ltValue = if (analogTriggersEnabled) {
             if (state.isPressed(GamepadButton.LT)) maxOf(state.leftTrigger, 1f) else state.leftTrigger
@@ -301,6 +302,7 @@ object HidReportDescriptor {
         state: GamepadState,
         sequence: Int,
         deadzone: Float = 0.08f,
+        sensitivityCurve: Float = 1.0f,
         out: ByteArray = ByteArray(UDP_PACKET_SIZE_BYTES),
     ): ByteArray {
         require(out.size >= UDP_PACKET_SIZE_BYTES) {
@@ -308,8 +310,8 @@ object HidReportDescriptor {
         }
 
         val wireButtons = ButtonMappingProfile.ANDROID_LINUX_STANDARD.encodeButtonsMask(state.buttonsMask)
-        val (lx, ly) = GamepadState.applyRadialDeadzone(state.leftX, state.leftY, deadzone)
-        val (rx, ry) = GamepadState.applyRadialDeadzone(state.rightX, state.rightY, deadzone)
+        val (lx, ly) = GamepadState.applyRadialDeadzone(state.leftX, state.leftY, deadzone, sensitivityCurve)
+        val (rx, ry) = GamepadState.applyRadialDeadzone(state.rightX, state.rightY, deadzone, sensitivityCurve)
 
         val ltValue = if (state.isPressed(GamepadButton.LT)) maxOf(state.leftTrigger, 1f) else state.leftTrigger
         val rtValue = if (state.isPressed(GamepadButton.RT)) maxOf(state.rightTrigger, 1f) else state.rightTrigger

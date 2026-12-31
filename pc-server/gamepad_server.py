@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Lightweight Wi-Fi UDP server that receives 14-byte gamepad state packets from the
-Android HID Gamepad app and emulates an Xbox 360 (XInput) controller on Windows
-via `vgamepad` (ViGEmBus).
+Android 4-in-1 HID Controller app, emulates an Xbox 360 (XInput) controller on Windows
+via `vgamepad` (ViGEmBus), and forwards XInput rumble notifications back to Android.
 
-Packet layout (`<2sBHHBbbbbBB`, 14 bytes total):
+Input packet (`<2sBHHBbbbbBB`, 14 bytes total):
   0..1   : magic bytes b"GP"
   2      : protocol version (1)
   3..4   : uint16 little-endian sequence number
@@ -13,12 +13,18 @@ Packet layout (`<2sBHHBbbbbBB`, 14 bytes total):
   8..11  : int8 Left X, Left Y, Right X, Right Y (-127..127; HID Y: -127 = up)
   12..13 : uint8 Left Trigger, Right Trigger (0..255)
 
+Rumble packet sent back to Android client (`<2sBBB`, 5 bytes total):
+  0..1   : magic bytes b"RB"
+  2      : protocol version (1)
+  3      : uint8 large_motor (0..255)
+  4      : uint8 small_motor (0..255)
+
 Probe handshake:
   Client sends b"PING" -> Server replies b"PONG".
 
 Usage:
   python gamepad_server.py --host 0.0.0.0 --port 5050
-  python gamepad_server.py --dry-run   # Inspect packets without ViGEmBus (Linux/macOS/Windows)
+  python gamepad_server.py --dry-run --test-rumble
 """
 
 from __future__ import annotations
@@ -30,12 +36,16 @@ import struct
 import sys
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 PACKET_FORMAT = "<2sBHHBbbbbBB"
 PACKET_SIZE = struct.calcsize(PACKET_FORMAT)  # 14 bytes
 MAGIC = b"GP"
 PROTOCOL_VERSION = 1
+
+RUMBLE_FORMAT = "<2sBBB"
+RUMBLE_MAGIC = b"RB"
+RUMBLE_VERSION = 1
 
 # Canonical button bit indices (matches ButtonMappingProfile.ANDROID_LINUX_STANDARD)
 BIT_A = 0
@@ -137,6 +147,13 @@ def parse_packet(data: bytes) -> Optional[GamepadFrame]:
     )
 
 
+def encode_rumble_packet(large_motor: int, small_motor: int) -> bytes:
+    """Encode a 5-byte UDP rumble notification packet (`<2sBBB`)."""
+    large = max(0, min(255, int(large_motor)))
+    small = max(0, min(255, int(small_motor)))
+    return struct.pack(RUMBLE_FORMAT, RUMBLE_MAGIC, RUMBLE_VERSION, large, small)
+
+
 def is_newer_sequence(seq: int, last_seq: Optional[int]) -> bool:
     """Wrap-safe uint16 sequence comparison."""
     if last_seq is None:
@@ -156,12 +173,17 @@ def scale_axis_to_xinput(val: int, invert: bool = False) -> int:
 
 
 class VirtualXboxController:
-    """Thin adapter around `vgamepad.VX360Gamepad` (or dry-run logger)."""
+    """Thin adapter around `vgamepad.VX360Gamepad` (or dry-run logger) with rumble callback."""
 
-    def __init__(self, dry_run: bool = False) -> None:
+    def __init__(
+        self,
+        dry_run: bool = False,
+        on_rumble: Optional[Callable[[int, int], None]] = None,
+    ) -> None:
         self.dry_run = dry_run
         self._gamepad = None
         self._btn_map = {}
+        self._on_rumble = on_rumble
 
         if not dry_run:
             try:
@@ -197,6 +219,24 @@ class VirtualXboxController:
                 vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT,
             )
 
+            if self._on_rumble is not None:
+                def _notification_cb(
+                    _client: object,
+                    _target: object,
+                    large_motor: int,
+                    small_motor: int,
+                    _led_number: int,
+                    _user_data: object,
+                ) -> None:
+                    assert self._on_rumble is not None
+                    self._on_rumble(large_motor, small_motor)
+
+                try:
+                    self._gamepad.register_notification(callback_function=_notification_cb)
+                    print("Registered XInput rumble notification callback.", flush=True)
+                except Exception as exc:
+                    print(f"WARN: Could not register rumble callback: {exc}", flush=True)
+
     def apply(self, frame: GamepadFrame) -> None:
         if self.dry_run:
             print(f"[DRY-RUN] {frame.format_summary()}", flush=True)
@@ -228,7 +268,6 @@ class VirtualXboxController:
             y_value=scale_axis_to_xinput(frame.ry, invert=True),
         )
 
-        # Combine digital LT/RT bits with analog trigger bytes for full compatibility.
         lt = 255 if (frame.buttons & (1 << BIT_LT)) else max(0, min(255, frame.lt))
         rt = 255 if (frame.buttons & (1 << BIT_RT)) else max(0, min(255, frame.rt))
         gp.left_trigger(value=lt)
@@ -255,7 +294,7 @@ def detect_lan_ip() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Wi-Fi UDP to Xbox 360 (XInput) virtual controller bridge."
+        description="Wi-Fi UDP to Xbox 360 (XInput) virtual controller bridge with rumble."
     )
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=5050, help="UDP listen port (default: 5050)")
@@ -271,6 +310,11 @@ def main() -> int:
         help="Log decoded packets without creating a virtual Xbox 360 device",
     )
     parser.add_argument(
+        "--test-rumble",
+        action="store_true",
+        help="In dry-run mode, echo a sample rumble packet back on the first valid packet",
+    )
+    parser.add_argument(
         "--max-packets",
         type=int,
         default=0,
@@ -278,11 +322,22 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    controller = VirtualXboxController(dry_run=args.dry_run)
-
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((args.host, args.port))
     sock.settimeout(0.5)
+
+    last_addr = None
+
+    def send_rumble(large_motor: int, small_motor: int) -> None:
+        addr = last_addr
+        if addr is None:
+            return
+        try:
+            sock.sendto(encode_rumble_packet(large_motor, small_motor), addr)
+        except OSError:
+            pass
+
+    controller = VirtualXboxController(dry_run=args.dry_run, on_rumble=send_rumble)
 
     running = True
 
@@ -294,15 +349,15 @@ def main() -> int:
     signal.signal(signal.SIGTERM, handle_signal)
 
     lan_ip = detect_lan_ip()
-    mode_label = "DRY-RUN" if args.dry_run else "XInput (ViGEmBus)"
+    mode_label = "DRY-RUN" if args.dry_run else "XInput (ViGEmBus + Rumble)"
     print(f"Gamepad UDP Server listening on {args.host}:{args.port} [{mode_label}]", flush=True)
     print(f"Enter this IP in the Android app drawer: {lan_ip} (port {args.port})", flush=True)
 
     last_seq: Optional[int] = None
-    last_addr = None
     last_packet_time = 0.0
     is_active = False
     valid_count = 0
+    sent_test_rumble = False
 
     try:
         while running:
@@ -312,6 +367,7 @@ def main() -> int:
                 if is_active and (time.monotonic() - last_packet_time) >= args.timeout:
                     print(f"Client {last_addr} timed out — resetting controller.", flush=True)
                     controller.reset()
+                    send_rumble(0, 0)
                     is_active = False
                     last_seq = None
                 continue
@@ -331,7 +387,6 @@ def main() -> int:
                 print(f"Client connected from {addr[0]}:{addr[1]}", flush=True)
 
             if not is_newer_sequence(frame.sequence, last_seq):
-                # Allow restart if sender restarted its sequence near zero.
                 if frame.sequence < 10 and (last_seq is None or last_seq > 100):
                     pass
                 else:
@@ -342,6 +397,11 @@ def main() -> int:
             is_active = True
             valid_count += 1
             controller.apply(frame)
+
+            if args.dry_run and args.test_rumble and not sent_test_rumble:
+                send_rumble(200, 120)
+                print(f"[DRY-RUN] RUMBLE -> {addr[0]}:{addr[1]} (L=200, S=120)", flush=True)
+                sent_test_rumble = True
 
             if args.max_packets > 0 and valid_count >= args.max_packets:
                 break
