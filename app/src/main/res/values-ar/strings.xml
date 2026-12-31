@@ -51,12 +51,25 @@
     <string name="bt_nearby">أجهزة قريبة</string>
     <string name="bt_auto_reconnect">إعادة الاتصال التلقائي</string>
     <string name="bt_auto_reconnect_sub">الاتصال بآخر جهاز تلقائيًا عند فتح التطبيق</string>
+    <string name="bt_keep_bg">البقاء متصلًا في الخلفية</string>
+    <string name="bt_keep_bg_sub">يحافظ على الاتصال عند الخروج للشاشة الرئيسية أو قفل الشاشة أو إغلاق التطبيق من الحديثة</string>
+    <string name="bt_battery_allow">السماح بالعمل في الخلفية (البطارية)</string>
+    <string name="bt_battery_allowed">البطارية مسموحة في الخلفية</string>
     <string name="bt_reports_stats">%1$d Hz • تم إرسال %2$d تقرير</string>
     <string name="hid_profile_mode_title">وضع ملف HID</string>
     <string name="hid_profile_composite">موحّد (4 في 1)</string>
     <string name="hid_profile_gamepad_only">يد تحكم فقط (آمن للتلفاز)</string>
     <string name="hid_profile_hint_composite">المعرّفات 1–4 • SUBCLASS1_COMBO (يد تحكم، ريموت، ماوس، كيبورد)</string>
     <string name="hid_profile_hint_gamepad_only">بدون معرّف (0) • SUBCLASS2_GAMEPAD (الأنسب لـ Google TV)</string>
+
+    <!-- Persistent Background Notification -->
+    <string name="notif_channel_name">اتصال وحدة التحكم</string>
+    <string name="notif_channel_desc">يحافظ على اتصال بلوتوث HID وواي فاي XInput نشطًا في الخلفية</string>
+    <string name="notif_title_connected">متصل بـ %1$s</string>
+    <string name="notif_title_udp">واي فاي XInput نشط</string>
+    <string name="notif_title_ready">HID جاهز (في الخلفية)</string>
+    <string name="notif_text_mode">الوضع: %1$s</string>
+    <string name="notif_action_disconnect">قطع الاتصال</string>
 
     <!-- UDP Section -->
     <string name="udp_section_title">واي فاي XINPUT (كمبيوتر UDP)</string>

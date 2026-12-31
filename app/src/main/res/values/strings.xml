@@ -51,12 +51,25 @@
     <string name="bt_nearby">NEARBY DEVICES</string>
     <string name="bt_auto_reconnect">Auto-reconnect last device</string>
     <string name="bt_auto_reconnect_sub">Connects automatically on launch when Bluetooth is ready</string>
+    <string name="bt_keep_bg">Keep connected in background</string>
+    <string name="bt_keep_bg_sub">Stays connected when pressing Home, locking screen, or swiping from Recents</string>
+    <string name="bt_battery_allow">Allow Background Battery</string>
+    <string name="bt_battery_allowed">Background Battery Allowed</string>
     <string name="bt_reports_stats">%1$d Hz • %2$d reports sent</string>
     <string name="hid_profile_mode_title">HID Profile Mode</string>
     <string name="hid_profile_composite">Composite (4-in-1)</string>
     <string name="hid_profile_gamepad_only">Gamepad Only (TV Safe)</string>
     <string name="hid_profile_hint_composite">Report IDs 1–4 • SUBCLASS1_COMBO (Gamepad, Remote, Mouse, Keyboard)</string>
     <string name="hid_profile_hint_gamepad_only">Report ID 0 • SUBCLASS2_GAMEPAD (Best for Google TV / Android TV)</string>
+
+    <!-- Persistent Background Notification -->
+    <string name="notif_channel_name">Controller Connection</string>
+    <string name="notif_channel_desc">Keeps your Bluetooth HID and Wi-Fi XInput connection active in the background</string>
+    <string name="notif_title_connected">Connected to %1$s</string>
+    <string name="notif_title_udp">Wi-Fi XInput Active</string>
+    <string name="notif_title_ready">HID Ready (Background)</string>
+    <string name="notif_text_mode">Mode: %1$s</string>
+    <string name="notif_action_disconnect">Disconnect</string>
 
     <!-- UDP Section -->
     <string name="udp_section_title">WI-FI XINPUT (PC UDP)</string>

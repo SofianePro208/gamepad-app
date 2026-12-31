@@ -40,11 +40,15 @@ import com.gamepad.hid.network.WolTarget
 import com.gamepad.hid.sensor.GyroGamepadController
 import com.gamepad.hid.sensor.GyroMouseController
 import com.gamepad.hid.sensor.RumbleController
+import com.gamepad.hid.service.ControllerConnectionPolicy
+import com.gamepad.hid.service.ControllerConnectionService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -67,6 +71,13 @@ enum class ConnectionMode(val label: String) {
     UDP("Wi-Fi XInput"),
     BOTH("Both"),
 }
+
+private data class ServiceSyncKey(
+    val keepBg: Boolean,
+    val btReady: Boolean,
+    val btConnected: Boolean,
+    val udpStreaming: Boolean,
+)
 
 data class GamepadSettings(
     val controllerMode: ControllerMode = ControllerMode.GAMEPAD,
@@ -94,6 +105,7 @@ data class GamepadSettings(
     val pasteInterKeyDelayMs: Int = 15,
     val presenterVolumeKeys: Boolean = true,
     val autoReconnectLastDevice: Boolean = true,
+    val keepConnectedInBackground: Boolean = ControllerConnectionPolicy.DEFAULT_KEEP_CONNECTED_BG,
     val oledTimeout: OledTimeout = OledTimeout.OFF,
     val edgeGuardMarginDp: Int = 0,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -103,15 +115,17 @@ data class GamepadSettings(
 )
 
 class GamepadViewModel(application: Application) : AndroidViewModel(application) {
+    private val appRef = application as? GamepadApplication
+
     private val prefs = try {
         application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     } catch (_: Throwable) {
         null
     }
 
-    val bluetoothEngine = BluetoothHidEngine(application)
-    val rumbleController = RumbleController(application)
-    val udpClient = UdpGamepadClient { rumble ->
+    val rumbleController: RumbleController = appRef?.rumbleController ?: RumbleController(application)
+    val bluetoothEngine: BluetoothHidEngine = appRef?.bluetoothEngine ?: BluetoothHidEngine(application)
+    val udpClient: UdpGamepadClient = appRef?.udpClient ?: UdpGamepadClient { rumble ->
         rumbleController.applyRumble(rumble.largeMotor, rumble.smallMotor)
     }
     val gyroMouse = GyroMouseController(application) { dx, dy ->
@@ -176,6 +190,9 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     private var isForeground: Boolean = false
 
     @Volatile
+    private var backgroundNeutralSent: Boolean = false
+
+    @Volatile
     private var displayRotation: Int = Surface.ROTATION_90
 
     // Independent input layers merged into final outgoing GamepadState.
@@ -207,6 +224,8 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     init {
         val current = _settings.value
         try {
+            appRef?.activeControllerMode?.value = current.controllerMode
+            appRef?.activeAppLanguage?.value = current.appLanguage
             gyroMouse.setSensitivity(current.mouseSensitivity)
             gyroGamepad.updateConfig(current.gyroStickMode, current.gyroSensitivity, displayRotation)
             rumbleController.setEnabled(current.rumbleEnabled)
@@ -222,6 +241,36 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         } catch (_: Throwable) {
         }
 
+        // Automatically start/update the persistent Foreground Service whenever BT registers/connects
+        // or Wi-Fi XInput connects while "Keep connected in background" is enabled.
+        viewModelScope.launch {
+            combine(
+                _settings,
+                bluetoothEngine.uiState,
+                udpClient.uiState,
+            ) { s, bt, udp ->
+                ServiceSyncKey(
+                    keepBg = s.keepConnectedInBackground,
+                    btReady = bt.isProfileReady,
+                    btConnected = bt.connectedDevice != null,
+                    udpStreaming = udp.isStreaming,
+                )
+            }.distinctUntilChanged().collect { key ->
+                try {
+                    if (ControllerConnectionPolicy.shouldRunForegroundService(
+                            keepConnectedInBackground = key.keepBg,
+                            isBtRegistered = key.btReady,
+                            isBtConnected = key.btConnected,
+                            isUdpStreaming = key.udpStreaming,
+                        ) && appRef?.explicitDisconnectFlag?.get() != true
+                    ) {
+                        ControllerConnectionService.startOrUpdate(getApplication())
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
         // Track recently connected hosts and optionally auto-reconnect to last host on launch.
         viewModelScope.launch {
             var lastRecordedAddress: String? = null
@@ -230,6 +279,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
                     val connected = bt.connectedDevice
                     if (connected != null) {
                         autoReconnectAttempted = true
+                        appRef?.explicitDisconnectFlag?.set(false)
                         if (connected.address != lastRecordedAddress) {
                             lastRecordedAddress = connected.address
                             val updated = RecentHostsStore.recordConnection(
@@ -245,6 +295,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
                         lastRecordedAddress = null
                         val shouldAutoReconnect = _settings.value.autoReconnectLastDevice &&
                             !autoReconnectAttempted &&
+                            appRef?.explicitDisconnectFlag?.get() != true &&
                             bt.hasPermissions &&
                             bt.isProfileReady &&
                             bt.isBluetoothEnabled &&
@@ -269,9 +320,24 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     fun onForegroundChanged(foreground: Boolean) {
         isForeground = foreground
         syncMotionSensors()
-        if (!foreground) {
+        if (foreground) {
+            backgroundNeutralSent = false
+        } else {
             rumbleController.cancel()
-            resetAllInputs()
+            backgroundNeutralSent = ControllerConnectionPolicy.handleBackgroundTransition(
+                alreadySentNeutralForPause = backgroundNeutralSent,
+            ) {
+                resetAllInputs(forceNeutralIfConnected = true)
+            }
+        }
+    }
+
+    fun onStopped() {
+        rumbleController.cancel()
+        backgroundNeutralSent = ControllerConnectionPolicy.handleBackgroundTransition(
+            alreadySentNeutralForPause = backgroundNeutralSent,
+        ) {
+            resetAllInputs(forceNeutralIfConnected = true)
         }
     }
 
@@ -293,6 +359,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         if (mode != ControllerMode.MOUSE && mode != ControllerMode.PRESENTER && _airMouseEnabled.value) {
             _airMouseEnabled.value = false
         }
+        appRef?.activeControllerMode?.value = mode
         updateSettings { it.copy(controllerMode = mode) }
         syncMotionSensors()
         if (requestKeyboardFocus && mode == ControllerMode.KEYBOARD) {
@@ -342,7 +409,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         emitMergedGamepadState()
     }
 
-    fun resetAllInputs() {
+    fun resetAllInputs(forceNeutralIfConnected: Boolean = false) {
         macroPlaybackJob?.cancel()
         macroPlaybackJob = null
         turboJob?.cancel()
@@ -364,7 +431,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         if (mode == ConnectionMode.UDP || mode == ConnectionMode.BOTH) {
             udpClient.updateState(GamepadState.NEUTRAL)
         }
-        bluetoothEngine.resetAllReports()
+        bluetoothEngine.resetAllReports(forceNeutralIfConnected = forceNeutralIfConnected)
     }
 
     private fun onGyroGamepadAxes(mode: GyroStickMode, x: Float, y: Float) {
@@ -668,12 +735,18 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     // ---- Host Switching & Wake-on-LAN ----
     fun connectHost(address: String) {
         autoReconnectAttempted = true
+        appRef?.explicitDisconnectFlag?.set(false)
         bluetoothEngine.connectToHost(address)
     }
 
     fun disconnectHost() {
         autoReconnectAttempted = true
+        appRef?.explicitDisconnectFlag?.set(true)
+        bluetoothEngine.resetAllReports(forceNeutralIfConnected = true)
         bluetoothEngine.disconnectHost()
+        if (!udpClient.uiState.value.isStreaming) {
+            ControllerConnectionService.stop(getApplication())
+        }
     }
 
     fun addWolTarget(target: WolTarget) {
@@ -751,11 +824,36 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     fun setPasteInterKeyDelayMs(delayMs: Int) = updateSettings { it.copy(pasteInterKeyDelayMs = delayMs.coerceIn(5, 50)) }
     fun setPresenterVolumeKeys(enabled: Boolean) = updateSettings { it.copy(presenterVolumeKeys = enabled) }
     fun setAutoReconnectLastDevice(enabled: Boolean) = updateSettings { it.copy(autoReconnectLastDevice = enabled) }
+
+    fun setKeepConnectedInBackground(enabled: Boolean) {
+        updateSettings { it.copy(keepConnectedInBackground = enabled) }
+        if (enabled) {
+            appRef?.explicitDisconnectFlag?.set(false)
+            val bt = bluetoothEngine.uiState.value
+            val udp = udpClient.uiState.value
+            if (ControllerConnectionPolicy.shouldRunForegroundService(
+                    keepConnectedInBackground = true,
+                    isBtRegistered = bt.isProfileReady,
+                    isBtConnected = bt.connectedDevice != null,
+                    isUdpStreaming = udp.isStreaming,
+                )
+            ) {
+                ControllerConnectionService.startOrUpdate(getApplication())
+            }
+        } else {
+            // Stop foreground service notification without dropping the live session while in foreground.
+            ControllerConnectionService.stop(getApplication())
+        }
+    }
+
     fun setOledTimeout(timeout: OledTimeout) = updateSettings { it.copy(oledTimeout = timeout) }
     fun setEdgeGuardMarginDp(marginDp: Int) = updateSettings {
         it.copy(edgeGuardMarginDp = marginDp.coerceIn(EdgeMistouchGuard.MIN_MARGIN_DP, EdgeMistouchGuard.MAX_MARGIN_DP))
     }
-    fun setAppLanguage(language: AppLanguage) = updateSettings { it.copy(appLanguage = language) }
+    fun setAppLanguage(language: AppLanguage) {
+        appRef?.activeAppLanguage?.value = language
+        updateSettings { it.copy(appLanguage = language) }
+    }
 
     fun setGyroStickMode(mode: GyroStickMode) {
         updateSettings { it.copy(gyroStickMode = mode) }
@@ -821,9 +919,13 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     fun toggleUdpStreaming() {
         if (udpState.value.isStreaming) {
             udpClient.stop()
+            if (bluetoothEngine.uiState.value.connectedDevice == null) {
+                ControllerConnectionService.stop(getApplication())
+            }
         } else {
             val current = _settings.value
             val port = current.udpPort.toIntOrNull()?.coerceIn(1, 65535) ?: DEFAULT_UDP_PORT
+            appRef?.explicitDisconnectFlag?.set(false)
             if (current.connectionMode == ConnectionMode.BLUETOOTH) {
                 updateSettings { it.copy(connectionMode = ConnectionMode.BOTH) }
             }
@@ -1011,6 +1113,12 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             pasteInterKeyDelayMs = safeGetInt(KEY_PASTE_DELAY_MS, 15).coerceIn(5, 50),
             presenterVolumeKeys = safeGetBoolean(KEY_PRESENTER_VOL_KEYS, true),
             autoReconnectLastDevice = safeGetBoolean(KEY_AUTO_RECONNECT, true),
+            keepConnectedInBackground = ControllerConnectionPolicy.resolveKeepConnectedSetting(
+                safeGetBoolean(
+                    KEY_KEEP_CONNECTED_BG,
+                    ControllerConnectionPolicy.DEFAULT_KEEP_CONNECTED_BG,
+                ),
+            ),
             oledTimeout = OledTimeout.fromName(safeGetString(KEY_OLED_TIMEOUT)),
             edgeGuardMarginDp = safeGetInt(KEY_EDGE_GUARD_DP, 0)
                 .coerceIn(EdgeMistouchGuard.MIN_MARGIN_DP, EdgeMistouchGuard.MAX_MARGIN_DP),
@@ -1050,6 +1158,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         putInt(KEY_PASTE_DELAY_MS, s.pasteInterKeyDelayMs)
         putBoolean(KEY_PRESENTER_VOL_KEYS, s.presenterVolumeKeys)
         putBoolean(KEY_AUTO_RECONNECT, s.autoReconnectLastDevice)
+        putBoolean(KEY_KEEP_CONNECTED_BG, s.keepConnectedInBackground)
         putString(KEY_OLED_TIMEOUT, s.oledTimeout.name)
         putInt(KEY_EDGE_GUARD_DP, s.edgeGuardMarginDp)
         putString(KEY_APP_LANGUAGE, s.appLanguage.name)
@@ -1062,13 +1171,19 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         gyroMouse.stop()
         gyroGamepad.stop()
         rumbleController.cancel()
-        udpClient.stop()
-        bluetoothEngine.release()
+        if (ControllerConnectionPolicy.shouldReleaseOnViewModelCleared(
+                keepConnectedInBackground = _settings.value.keepConnectedInBackground,
+            )
+        ) {
+            udpClient.stop()
+            bluetoothEngine.release()
+            ControllerConnectionService.stop(getApplication())
+        }
         super.onCleared()
     }
 
     companion object {
-        private const val PREFS_NAME = "gamepad_settings"
+        private const val PREFS_NAME = ControllerConnectionPolicy.PREFS_NAME
         private const val DEFAULT_UDP_PORT = 5050
         private const val KEY_CONTROLLER_MODE = "controller_mode"
         private const val KEY_ORIENTATION_MODE = "orientation_mode"
@@ -1095,6 +1210,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_PASTE_DELAY_MS = "paste_delay_ms"
         private const val KEY_PRESENTER_VOL_KEYS = "presenter_vol_keys"
         private const val KEY_AUTO_RECONNECT = "auto_reconnect_last"
+        private const val KEY_KEEP_CONNECTED_BG = ControllerConnectionPolicy.KEY_KEEP_CONNECTED_BG
         private const val KEY_OLED_TIMEOUT = "oled_timeout"
         private const val KEY_EDGE_GUARD_DP = "edge_guard_dp"
         private const val KEY_APP_LANGUAGE = "app_language"

@@ -13,6 +13,7 @@
 -keep class com.gamepad.hid.bluetooth.** { *; }
 -keep class com.gamepad.hid.network.** { *; }
 -keep class com.gamepad.hid.sensor.** { *; }
+-keep class com.gamepad.hid.service.** { *; }
 -keep class * extends android.bluetooth.BluetoothHidDevice$Callback { *; }
 -keep class * implements android.bluetooth.BluetoothProfile$ServiceListener { *; }
 

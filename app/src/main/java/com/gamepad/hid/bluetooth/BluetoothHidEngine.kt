@@ -1067,7 +1067,7 @@ class BluetoothHidEngine(context: Context) {
      * stays stuck across mode switches or app pauses. Avoids sending reports when disconnected,
      * and avoids non-Gamepad reports in [HidProfileMode.GAMEPAD_ONLY] mode.
      */
-    fun resetAllReports() {
+    fun resetAllReports(forceNeutralIfConnected: Boolean = false) {
         senderLock.withLock {
             discreteQueue.clear()
             val hadGamepadActivity = pendingGamepadState != GamepadState.NEUTRAL ||
@@ -1095,7 +1095,7 @@ class BluetoothHidEngine(context: Context) {
                 return
             }
 
-            if (hadGamepadActivity) {
+            if (hadGamepadActivity || forceNeutralIfConnected) {
                 forceGamepadSend = true
             }
 
@@ -1239,6 +1239,47 @@ class BluetoothHidEngine(context: Context) {
         }
     }
 
+    /**
+     * Explicitly disconnects any active HID host and unregisters the HID SDP app (used by the
+     * notification Disconnect action) so hosts such as Google TV do not immediately auto-reconnect.
+     * Leaves the proxy and callback executor intact for clean re-registration on next app open.
+     */
+    @SuppressLint("MissingPermission")
+    fun disconnectAndUnregister() {
+        val proxy = hidDevice
+        if (proxy != null && BluetoothPermissions.hasConnectPermission(appContext)) {
+            try {
+                hostDevice?.let { proxy.disconnect(it) }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error disconnecting host in disconnectAndUnregister", e)
+            }
+            try {
+                if (isAppRegistered) {
+                    proxy.unregisterApp()
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error unregistering app in disconnectAndUnregister", e)
+            }
+        }
+        hostDevice = null
+        isHostConnected = false
+        isAppRegistered = false
+        pendingReregister = false
+        clearLocalInputState()
+        _uiState.update {
+            it.copy(
+                isProfileReady = false,
+                registrationStatus = "WAIT",
+                connectedDevice = null,
+                reportRateHz = 0,
+                connectionState = resolveIdleState(),
+                statusMessage = "Disconnected",
+                lastStateEvent = "USER_DISCONNECT",
+            )
+        }
+        refreshBondedDevices()
+    }
+
     @SuppressLint("MissingPermission")
     fun toggleDiscovery() {
         try {
@@ -1301,6 +1342,11 @@ class BluetoothHidEngine(context: Context) {
         }
     }
 
+    /**
+     * Tears down the active Bluetooth HID session cleanly while keeping `callbackExecutor` alive
+     * so this Application-scoped engine can safely restart if the user reopens the app in the same
+     * OS process.
+     */
     fun release() {
         isStarted = false
         stopDiscovery()
@@ -1328,9 +1374,17 @@ class BluetoothHidEngine(context: Context) {
         isHostConnected = false
         isAppRegistered = false
         pendingReregister = false
-        try {
-            callbackExecutor.shutdownNow()
-        } catch (_: Throwable) {
+        clearLocalInputState()
+        _uiState.update {
+            it.copy(
+                isProfileReady = false,
+                registrationStatus = "WAIT",
+                connectedDevice = null,
+                reportRateHz = 0,
+                connectionState = resolveIdleState(),
+                statusMessage = "Disconnected",
+                lastStateEvent = "RELEASED",
+            )
         }
     }
 

@@ -118,6 +118,9 @@ fun ConnectionDrawerOverlay(
     onDisconnectHost: () -> Unit,
     onRefreshBonded: () -> Unit,
     onAutoReconnectChange: (Boolean) -> Unit,
+    onKeepConnectedChange: (Boolean) -> Unit,
+    isIgnoringBatteryOptimizations: Boolean,
+    onAllowBackgroundBattery: () -> Unit,
     onHidProfileModeChange: (HidProfileMode) -> Unit,
     onWakeWolTarget: (WolTarget) -> Unit,
     onAddWolTarget: (WolTarget) -> Unit,
@@ -231,6 +234,10 @@ fun ConnectionDrawerOverlay(
                             onHidProfileModeChange = onHidProfileModeChange,
                             autoReconnectEnabled = settings.autoReconnectLastDevice,
                             onAutoReconnectChange = onAutoReconnectChange,
+                            keepConnectedEnabled = settings.keepConnectedInBackground,
+                            onKeepConnectedChange = onKeepConnectedChange,
+                            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                            onAllowBackgroundBattery = onAllowBackgroundBattery,
                             onRequestPermissions = onRequestPermissions,
                             onEnableBluetooth = onEnableBluetooth,
                             onRequestDiscoverable = onRequestDiscoverable,
@@ -469,6 +476,10 @@ private fun BluetoothSection(
     onHidProfileModeChange: (HidProfileMode) -> Unit,
     autoReconnectEnabled: Boolean,
     onAutoReconnectChange: (Boolean) -> Unit,
+    keepConnectedEnabled: Boolean,
+    onKeepConnectedChange: (Boolean) -> Unit,
+    isIgnoringBatteryOptimizations: Boolean,
+    onAllowBackgroundBattery: () -> Unit,
     onRequestPermissions: () -> Unit,
     onEnableBluetooth: () -> Unit,
     onRequestDiscoverable: () -> Unit,
@@ -575,6 +586,21 @@ private fun BluetoothSection(
                 fontSize = 10.sp,
             )
         }
+
+        ToggleRow(
+            title = appStr(R.string.bt_keep_bg),
+            subtitle = appStr(R.string.bt_keep_bg_sub),
+            checked = keepConnectedEnabled,
+            onCheckedChange = onKeepConnectedChange,
+        )
+
+        CompactOutlinedButton(
+            text = appStr(
+                if (isIgnoringBatteryOptimizations) R.string.bt_battery_allowed else R.string.bt_battery_allow,
+            ),
+            onClick = onAllowBackgroundBattery,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         ToggleRow(
             title = appStr(R.string.bt_auto_reconnect),

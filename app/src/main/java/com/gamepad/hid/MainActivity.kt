@@ -91,6 +91,7 @@ import com.gamepad.hid.hid.GamepadButton
 import com.gamepad.hid.hid.OledTimeout
 import com.gamepad.hid.hid.PresenterKeys
 import com.gamepad.hid.hid.VolumeKeyMapping
+import com.gamepad.hid.service.ControllerConnectionService
 import com.gamepad.hid.ui.ConnectionDrawerOverlay
 import com.gamepad.hid.ui.CrashReportDialog
 import com.gamepad.hid.ui.GamepadSurface
@@ -117,6 +118,8 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var onUserActivitySignal: (() -> Unit)? = null
 
+    private var ignoringBatteryOptimizations by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashReporter.install(applicationContext)
         try {
@@ -129,6 +132,7 @@ class MainActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } catch (_: Throwable) {
         }
+        ignoringBatteryOptimizations = ControllerConnectionService.isIgnoringBatteryOptimizations(this)
         configureDisplayCutoutAndSystemBars()
         updateDisplayRotation()
 
@@ -136,6 +140,7 @@ class MainActivity : ComponentActivity() {
             GamepadTheme {
                 GamepadApp(
                     viewModel = viewModel,
+                    isIgnoringBatteryOptimizations = ignoringBatteryOptimizations,
                     onInterceptVolumeKeysChanged = { interceptVolumeKeys = it },
                     onRegisterUserActivityCallback = { cb -> onUserActivitySignal = cb },
                     onApplyOrientation = { orientation ->
@@ -153,8 +158,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        hideSystemBars()
+        updateDisplayRotation()
+    }
+
     override fun onResume() {
         super.onResume()
+        ignoringBatteryOptimizations = ControllerConnectionService.isIgnoringBatteryOptimizations(this)
         hideSystemBars()
         updateDisplayRotation()
         viewModel.onForegroundChanged(true)
@@ -164,6 +177,11 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         viewModel.onForegroundChanged(false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        viewModel.onStopped()
+        super.onStop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -308,6 +326,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GamepadApp(
     viewModel: GamepadViewModel,
+    isIgnoringBatteryOptimizations: Boolean,
     onInterceptVolumeKeysChanged: (Boolean) -> Unit,
     onRegisterUserActivityCallback: (() -> Unit) -> Unit,
     onApplyOrientation: (Int) -> Unit,
@@ -320,6 +339,7 @@ private fun GamepadApp(
         GamepadAppContent(
             viewModel = viewModel,
             settings = settings,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
             onInterceptVolumeKeysChanged = onInterceptVolumeKeysChanged,
             onRegisterUserActivityCallback = onRegisterUserActivityCallback,
             onApplyOrientation = onApplyOrientation,
@@ -333,6 +353,7 @@ private fun GamepadApp(
 private fun GamepadAppContent(
     viewModel: GamepadViewModel,
     settings: GamepadSettings,
+    isIgnoringBatteryOptimizations: Boolean,
     onInterceptVolumeKeysChanged: (Boolean) -> Unit,
     onRegisterUserActivityCallback: (() -> Unit) -> Unit,
     onApplyOrientation: (Int) -> Unit,
@@ -445,6 +466,33 @@ private fun GamepadAppContent(
         viewModel.refreshBluetooth()
         if (grants.values.all { it }) {
             viewModel.bluetoothEngine.toggleDiscovery()
+        }
+    }
+
+    var notificationPermRequested by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Foreground service works either way; denial only hides the persistent notification.
+    }
+
+    LaunchedEffect(settings.keepConnectedInBackground, btState.hasPermissions) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            settings.keepConnectedInBackground &&
+            btState.hasPermissions &&
+            !notificationPermRequested
+        ) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermRequested = true
+                try {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
@@ -895,6 +943,11 @@ private fun GamepadAppContent(
             onDisconnectHost = viewModel::disconnectHost,
             onRefreshBonded = viewModel.bluetoothEngine::refreshBondedDevices,
             onAutoReconnectChange = viewModel::setAutoReconnectLastDevice,
+            onKeepConnectedChange = viewModel::setKeepConnectedInBackground,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+            onAllowBackgroundBattery = {
+                ControllerConnectionService.openBatteryOptimizationSettings(context)
+            },
             onHidProfileModeChange = viewModel::setHidProfileMode,
             onWakeWolTarget = { target ->
                 viewModel.sendWolPacket(target) { ok, err ->
